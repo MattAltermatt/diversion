@@ -1,4 +1,4 @@
-# 🖼️ The gallery — all 142 diversions
+# 🖼️ The gallery — all 145 diversions
 
 The long-form companion to the live gallery. Every piece, what it actually does, and
 the mechanism behind it — the detail that does not fit on a card.
