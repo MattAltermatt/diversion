@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Seashell probe</title>
+<style>
+  body{margin:0;background:#0b0a09;color:#ccc;font:14px system-ui;display:flex;gap:16px;padding:16px;align-items:flex-start}
+  canvas{image-rendering:pixelated;border:1px solid #333}
+  .side{max-width:420px}
+  .side img{width:100%;border:1px solid #333}
+  code{color:#e9c9a0}
+</style></head>
+<body>
+<canvas id="c"></canvas>
+<div class="side">
+  <p><b>Probe 1: Meinhardt's own <i>Oliva porphyria</i> program, ported line for line.</b></p>
+  <p>Each screen row is one growth step at the shell's lip; time runs downward, then scrolls.</p>
+  <p>Knobs (URL): <code>?kp=12&amp;cells=630&amp;px=1&amp;shade=0&amp;speed=1</code></p>
+  <p>Compare: <a style="color:#e9c9a0" href="https://www.bio.mpg.de/270405/a-simple-basic-program-to-simulate-the-patterns-on-oliva-porphyria">Meinhardt's published figure and program (MPI Tübingen)</a></p>
+  <p id="stat"></p>
+</div>
+<script>
+// Port of H. Meinhardt's BASIC "A Simple Basic Program to simulate the Patterns on Oliva Porphyria"
+// (Meinhardt & Klingler 1987). Constants as published.
+const q = new URLSearchParams(location.search);
+const KP = +(q.get('kp') ?? 12), KX = +(q.get('cells') ?? 630), PX = +(q.get('px') ?? 1);
+const SHADE = q.get('shade') === '1', SPEED = +(q.get('speed') ?? 1), H = +(q.get('rows') ?? 460);
+const DA=.015, RA=.1, SA=.25, DB=0, RB=.014, SB=.1, RC=.1;
+const ax=new Float64Array(KX+2), bx=new Float64Array(KX+2), zx=new Float64Array(KX+2);
+for(let i=1;i<=KX;i++){ax[i]=0;bx[i]=.1;zx[i]=RA*(.96+.08*Math.random());}
+let C=.5;
+for(let i=10,j=0;j<30;j++){ax[i]=1;i=Math.floor(i+100*Math.random()+10);if(i>KX)break;}
+const DAC=1-RA-2*DA; let DBCC=1-RB-2*DB;
+function step(){
+  let A1=ax[1],B1=bx[1]; ax[KX+1]=ax[KX]; bx[KX+1]=bx[KX]; let BSA=0;
+  for(let i=1;i<=KX;i++){
+    const AF=ax[i],BF=bx[i],AQ=zx[i]*AF*AF/(1+SA*AF*AF);
+    ax[i]=AF*DAC+DA*(A1+ax[i+1])+AQ/(SB+BF);
+    bx[i]=BF*DBCC+DB*(B1+bx[i+1])+AQ;
+    BSA+=RC*AF; A1=AF; B1=BF;
+  }
+  C=C*(1-RC)+BSA/KX; DBCC=1-2*DB-RB/C;
+}
+const cv=document.getElementById('c'); cv.width=KX*PX; cv.height=H*PX;
+const x=cv.getContext('2d'); x.fillStyle='#f1e6d6'; x.fillRect(0,0,cv.width,cv.height);
+let row=0, rows=0;
+const ground=[241,230,214], ink=[122,52,20];
+function drawRow(){
+  const y = row<H ? row : H-1;
+  if(row>=H){ x.drawImage(cv,0,PX,cv.width,cv.height-PX,0,0,cv.width,cv.height-PX); }
+  const img=x.createImageData(KX*PX,PX);
+  for(let i=0;i<KX;i++){
+    const a=ax[i+1]; const v = SHADE ? Math.min(1,Math.max(0,(a-.2)/1.2)) : (a>.5?1:0);
+    for(let p=0;p<PX;p++)for(let r=0;r<PX;r++){const o=((r*KX*PX)+i*PX+p)*4;
+      for(let k=0;k<3;k++)img.data[o+k]=ground[k]+(ink[k]-ground[k])*v; img.data[o+3]=255;}
+  }
+  x.putImageData(img,0,y*PX); row++; rows++;
+}
+function tick(){ for(let s=0;s<SPEED;s++){ for(let k=0;k<KP;k++)step(); drawRow(); }
+  document.getElementById('stat').textContent=`rows ${rows} · hormone c=${C.toFixed(3)}`; requestAnimationFrame(tick);}
+window.__probe={ax,get C(){return C},get rows(){return rows}};
+tick();
+</script></body></html>

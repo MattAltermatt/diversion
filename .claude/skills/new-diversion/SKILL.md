@@ -22,6 +22,7 @@ Read `CLAUDE.md` and `src/framework/types.ts` before starting. Mirror the refere
    - always `label`; add `help` when non-obvious
    - `'slider'` → also `min`, `max`, `step`; `'segmented'` → `options` (mirror the enum); `'group'` → nest a `z.object(...).default({...}).meta({ ui:'group', label })`
    - Every field needs a `.default(...)` (the codec derives defaults and omits them from share URLs).
+   - **If it can be configured, it should be** (owner directive, 2026-12-05). Any design call with viable alternatives — motion model, which pattern family, palette, loop behaviour, view — ships as a field (`segmented`/`select`/`toggle`/slider), plus a preset group where several fields combine into a named look. Pick a calm default; don't hard-code the alternative away, and in a brainstorm don't spend a question choosing between two knob values — ask only which is the *default* when that is a look call. Only single-answer facts get hard-coded.
    - Include a `seed` field if the piece is random, and make randomness **seeded** (see step 4) so the same seed reproduces the same look.
 
    ```ts

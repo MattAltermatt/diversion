@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Seashell spiral probe</title>
+<style>
+  body{margin:0;background:#0b0a09;color:#bbb;font:13px system-ui;display:flex;gap:20px;padding:16px;align-items:flex-start}
+  canvas{display:block}
+  .col{display:flex;flex-direction:column;gap:6px}
+  code{color:#e9c9a0}
+</style></head>
+<body>
+<div class="col"><canvas id="sp"></canvas><div>Spiral: new pattern lands only at the rim; view zooms out exactly as fast as the shell grows.</div></div>
+<div class="col"><canvas id="fl"></canvas><div>Flat strip, same simulation, same speed.</div>
+<div style="max-width:360px">Knobs (URL): <code>rate</code> rows/sec (20) · <code>whorl</code> growth per turn (4) · <code>cells</code> (240) · <code>spin=1</code> shell turns, lip stays put · <code>suture=0</code> · <code>size</code> (760)</div>
+<div id="stat"></div></div>
+<script>
+const q=new URLSearchParams(location.search);
+const KX=+(q.get('cells')??240), KP=12, RATE=+(q.get('rate')??20), WHORL=+(q.get('whorl')??4);
+const SPIN=q.get('spin')==='1', SUTURE=q.get('suture')!=='0', S=+(q.get('size')??760);
+// ---- Meinhardt & Klingler (1987) Oliva porphyria model, constants as published ----
+const DA=.015,RA=.1,SA=.25,DB=0,RB=.014,SB=.1,RC=.1;
+const ax=new Float64Array(KX+2),bx=new Float64Array(KX+2),zx=new Float64Array(KX+2);
+for(let i=1;i<=KX;i++){bx[i]=.1;zx[i]=RA*(.96+.08*Math.random());}
+let C=.5; for(let i=10,j=0;j<30;j++){ax[i]=1;i=Math.floor(i+100*Math.random()+10);if(i>KX)break;}
+const DAC=1-RA-2*DA; let DBCC=1-RB-2*DB;
+function step(){let A1=ax[1],B1=bx[1];ax[KX+1]=ax[KX];bx[KX+1]=bx[KX];let BSA=0;
+  for(let i=1;i<=KX;i++){const AF=ax[i],BF=bx[i],AQ=zx[i]*AF*AF/(1+SA*AF*AF);
+    ax[i]=AF*DAC+DA*(A1+ax[i+1])+AQ/(SB+BF);bx[i]=BF*DBCC+DB*(B1+bx[i+1])+AQ;BSA+=RC*AF;A1=AF;B1=BF;}
+  C=C*(1-RC)+BSA/KX;DBCC=1-2*DB-RB/C;}
+// ---- history of rows (ring buffer) ----
+const k=Math.log(WHORL)/(2*Math.PI), qW=1/WHORL;
+const ROWS_PER_TURN=Math.round(2*Math.PI*KX/(1-qW));      // ~square cells at the rim
+const dTheta=2*Math.PI/ROWS_PER_TURN, MAXROWS=ROWS_PER_TURN*5;
+const hist=new Uint8Array(MAXROWS*KX); let nRows=0;
+function pushRow(){const base=(nRows%MAXROWS)*KX;for(let i=0;i<KX;i++)hist[base+i]=ax[i+1]>.5?1:0;nRows++;}
+// warm up one full turn so the shell starts already formed
+for(let n=0;n<ROWS_PER_TURN*4.5;n++){for(let s=0;s<KP;s++)step();pushRow();}
+// ---- spiral canvas: precompute per-pixel log-polar coords ----
+const sp=document.getElementById('sp');sp.width=sp.height=S;const sx=sp.getContext('2d');
+const img=sx.createImageData(S,S),pix=new Uint32Array(img.data.buffer);
+const Rs=S*0.47, cx=S/2, cy=S/2;
+const SS=+(q.get('aa')??2), NS=SS*SS;
+const Ls=new Float32Array(S*S*NS), Ps=new Float32Array(S*S*NS), Rn=new Float32Array(S*S);
+for(let y=0;y<S;y++)for(let x=0;x<S;x++){const o=y*S+x;Rn[o]=Math.hypot(x-cx+.5,y-cy+.5)/Rs;
+  for(let sy=0;sy<SS;sy++)for(let sx2=0;sx2<SS;sx2++){const dx=x-cx+(sx2+.5)/SS,dy=y-cy+(sy+.5)/SS,r=Math.hypot(dx,dy),j=o*NS+sy*SS+sx2;
+  Ls[j]=Math.log(Math.max(r,1e-3)/Rs)/k; Ps[j]=Math.atan2(dy,dx);}}
+const rgb=(r,g,b)=>(255<<24)|(b<<16)|(g<<8)|r;
+const BG=rgb(11,10,9), SHELL=rgb(238,226,206), INK=rgb(120,50,20), SUT=rgb(90,62,40);
+const C_BG=[11,10,9],C_SH=[238,226,206],C_INK=[120,50,20],C_SUT=[96,70,48],C_DEEP=[150,128,104];
+function drawSpiral(thNow){
+  const rot = SPIN ? thNow : 0, TAU=2*Math.PI, oldest=Math.max(0,nRows-MAXROWS);
+  for(let o=0;o<S*S;o++){
+    let r=0,g=0,b=0;
+    for(let s2=0;s2<NS;s2++){const j=o*NS+s2;let c;
+      if(Ls[j]>0)c=C_BG; else{
+        const L=Ls[j]+thNow, phi=Ps[j]+rot;
+        const m=Math.ceil((L-phi)/TAU+1e-9), th=phi+TAU*m;
+        const u=(Math.exp(k*(L-th))-qW)/(1-qW), row=Math.floor(th/dTheta);
+        if(row>=nRows)c=C_BG;
+        else if(row<oldest)c=C_DEEP;
+        else if(SUTURE&&u<0.012)c=C_SUT;
+        else c=hist[(row%MAXROWS)*KX+Math.min(KX-1,Math.max(0,Math.floor(u*KX)))]?C_INK:C_SH;
+      }
+      r+=c[0];g+=c[1];b+=c[2];}
+    r/=NS;g/=NS;b/=NS;
+    // the tightly-coiled centre recedes into a shadowed shell tone (not into the background)
+    if(Ls[o*NS]<=0){const f=Math.min(1,Math.max(0,(Rn[o]-0.03)/0.17));
+      if(f<1){r=r*f+C_DEEP[0]*(1-f);g=g*f+C_DEEP[1]*(1-f);b=b*f+C_DEEP[2]*(1-f);}}
+    pix[o]=rgb(r|0,g|0,b|0);
+  }
+  sx.putImageData(img,0,0);
+}
+// ---- flat strip, for comparison ----
+const fl=document.getElementById('fl');const FH=Math.round(S*0.62);fl.width=KX;fl.height=FH;
+fl.style.width=(KX*1.5)+'px';fl.style.height=(FH*1.5)+'px';fl.style.imageRendering='pixelated';
+const fx=fl.getContext('2d');
+function drawFlat(){const im=fx.createImageData(KX,FH),p=new Uint32Array(im.data.buffer);
+  for(let y=0;y<FH;y++){const row=nRows-FH+y; for(let i=0;i<KX;i++)
+    p[y*KX+i]= row<0?SHELL:(hist[(row%MAXROWS)*KX+i]?INK:SHELL);}
+  fx.putImageData(im,0,0);}
+// ---- loop ----
+let acc=0,last=performance.now(),ms=0;
+function frame(now){const dt=Math.min(50,now-last);last=now;acc+=dt/1000*RATE;
+  while(acc>=1){for(let s=0;s<KP;s++)step();pushRow();acc-=1;}
+  const thNow=(nRows-1+acc)*dTheta;   // sub-row interpolation keeps the zoom smooth
+  const t0=performance.now();drawSpiral(thNow);drawFlat();ms=ms*.9+(performance.now()-t0)*.1;
+  document.getElementById('stat').textContent=`rows ${nRows} · ${ROWS_PER_TURN} rows/turn ≈ ${(ROWS_PER_TURN/RATE).toFixed(0)} s per turn · draw ${ms.toFixed(1)} ms`;
+  requestAnimationFrame(frame);}
+window.__probe={get nRows(){return nRows},ROWS_PER_TURN};
+requestAnimationFrame(frame);
+</script></body></html>
