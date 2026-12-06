@@ -236,6 +236,9 @@ button {
 .route-error-title {
   margin: 0 0 8px;
   color: var(--fg);
+  /* An <h1> on the not-found screens (#427), a <p> in RouteLoadError: same look. */
+  font-size: inherit;
+  font-weight: inherit;
 }
 .route-error-hint {
   margin: 0 0 20px;

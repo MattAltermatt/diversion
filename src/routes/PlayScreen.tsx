@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useParams, useLocation, useNavigationType, Link } from 'react-router-dom'
 import { useDiversion } from '../framework/registry'
+import { UnknownDiversion } from '../framework/NotFound'
 import { diversionTitle, useDocumentTitle } from '../framework/useDocumentTitle'
 import { AnimationHost } from '../framework/AnimationHost'
 import { DiversionErrorBoundary } from '../framework/DiversionErrorBoundary'
@@ -183,7 +184,7 @@ export function PlayScreen() {
     }
   }, [holdWakeLock])
 
-  if (!diversion || !config) return <div className="empty">Unknown diversion.</div>
+  if (!diversion || !config) return <UnknownDiversion />
 
   // Back link + copy link mirror the incoming URL verbatim. Because seed is never
   // encoded, a seedless link stays seedless (a "new world every visit" share link),

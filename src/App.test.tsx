@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, act } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider, Link } from 'react-router-dom'
-import { Root } from './App'
+import { Root } from './RouteShell'
 
 // Opening a diversion from deep in the gallery used to land you at the BOTTOM of
 // its config form: the browser keeps the scroll offset across an SPA navigation,

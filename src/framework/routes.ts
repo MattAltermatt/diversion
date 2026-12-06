@@ -1,7 +1,7 @@
 /** The single spelling of the diversion route's path segment.
  *
  *  It exists because it is duplicated in two places that no test and no type would
- *  ever reconcile: React Router's route definitions in `App.tsx`, and the regex inside
+ *  ever reconcile: React Router's route definitions in `routeTable.tsx`, and the regex inside
  *  the inline preload script that `preloadMap.ts` emits into `index.html` (#291).
  *  Renaming the route with the regex left behind is silent in the worst way — the map
  *  still ships, the links are simply never created, and `npm test`, `npm run build`

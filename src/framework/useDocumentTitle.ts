@@ -2,8 +2,15 @@ import { useEffect } from 'react'
 
 /** The title a route should carry, given the piece it is showing. Pure, so the naming
  *  is testable without mounting a route. */
+/** The tab title of every not-found screen (#427). `diversionTitle` returns it for an
+ *  unknown slug too: the route's own title effect runs AFTER its child `NotFound`'s, so
+ *  the two must agree or the route overwrites the screen's title. */
+export const NOT_FOUND_TITLE = 'Not found — Diversion'
+
 export function diversionTitle(title: string | undefined, mode: 'play' | 'config'): string {
-  if (!title) return 'Diversion'
+  // A route only renders with no diversion when the slug is unknown — a known one
+  // that is still loading suspends instead.
+  if (!title) return NOT_FOUND_TITLE
   return mode === 'play' ? `${title} — Diversion` : `${title} settings — Diversion`
 }
 

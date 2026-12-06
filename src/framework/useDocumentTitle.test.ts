@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { renderHook } from '@testing-library/react'
-import { diversionTitle, useDocumentTitle } from './useDocumentTitle'
+import { diversionTitle, NOT_FOUND_TITLE, useDocumentTitle } from './useDocumentTitle'
 
 describe('diversionTitle', () => {
   it('distinguishes the two diversion routes, which are distinct URLs', () => {
@@ -8,8 +8,9 @@ describe('diversionTitle', () => {
     expect(diversionTitle('Flow Field', 'config')).toBe('Flow Field settings — Diversion')
   })
 
-  it('falls back to the bare app name when the piece is unknown (a 404 slug)', () => {
-    expect(diversionTitle(undefined, 'play')).toBe('Diversion')
+  it('names an unknown piece (a 404 slug) as not found, matching NotFound (#427)', () => {
+    expect(diversionTitle(undefined, 'play')).toBe(NOT_FOUND_TITLE)
+    expect(diversionTitle(undefined, 'config')).toBe(NOT_FOUND_TITLE)
   })
 })
 

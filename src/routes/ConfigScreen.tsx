@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useParams, Link, useNavigate, useLocation, useNavigationType } from 'react-router-dom'
 import { useDiversion } from '../framework/registry'
+import { UnknownDiversion } from '../framework/NotFound'
 import { diversionTitle, useDocumentTitle } from '../framework/useDocumentTitle'
 import { SchemaForm } from '../framework/SchemaForm'
 import { PresetPicker } from '../framework/PresetPicker'
@@ -156,7 +157,7 @@ export function ConfigScreen() {
     }
   }, [])
 
-  if (!diversion || !config) return <div className="empty">Unknown diversion.</div>
+  if (!diversion || !config) return <UnknownDiversion />
 
   const update = (next: Record<string, unknown>) => {
     const reconciled = (diversion.reconcile ? diversion.reconcile(config as any, next as any) : next) as Record<string, unknown>

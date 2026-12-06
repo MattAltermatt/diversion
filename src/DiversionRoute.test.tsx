@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { DiversionRoute } from './App'
+import { DiversionRoute } from './RouteShell'
 
 /** A child that throws during render, standing in for `useDiversion` rejecting when
  *  a diversion's chunk fails to fetch. The boundary cannot tell the two apart — both

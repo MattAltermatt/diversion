@@ -5,7 +5,7 @@ import { PlayScreen } from './PlayScreen'
 import { loadDiversion } from '../framework/registry'
 
 // Since #288 the registry loads diversion code lazily, so `useDiversion` SUSPENDS on
-// a cold slug. These tests render without a Suspense boundary (App.tsx owns the real
+// a cold slug. These tests render without a Suspense boundary (RouteShell.tsx owns the real
 // one) and assert synchronously, so they must warm the slugs they use first —
 // otherwise every one of them fails with "Unable to find an accessible element"
 // against an empty body, which reads like a markup bug and is not one.

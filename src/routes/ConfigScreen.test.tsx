@@ -8,7 +8,7 @@ import {
   RouterProvider,
 } from 'react-router-dom'
 import { ConfigScreen } from './ConfigScreen'
-import { Root } from '../App'
+import { Root } from '../RouteShell'
 import { loadDiversion } from '../framework/registry'
 import { flushRaf } from '../test-setup'
 
