@@ -1,8 +1,18 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import type { FieldMeta } from '../fieldMeta'
 import { splitColor, joinColor } from './hexAlpha'
 
 const HEX6 = /^#[0-9a-fA-F]{6}$/
+
+// Row keys only need to be unique within one list, so a module counter is enough.
+// A render React discards may burn a few numbers; that costs nothing. The counter is
+// carried across a hot reload, or Fast Refresh keeps the old rows' ids while the
+// counter restarts at 0 and the next added row collides with one (dev only).
+let rowIdCounter: number = import.meta.hot?.data?.rowIdCounter ?? 0
+import.meta.hot?.dispose((data) => {
+  data.rowIdCounter = rowIdCounter
+})
+const newRowId = () => rowIdCounter++
 
 function ColorRow({
   hex,
@@ -24,9 +34,15 @@ function ColorRow({
   onRemove: () => void
 }) {
   const { rgb, alpha, hasAlpha } = splitColor(hex)
-  // local text state so typing a partial hex isn't clobbered by the controlled value
+  // Local text state so typing a partial hex isn't clobbered by the controlled value.
+  // An external change to `rgb` (a preset, the colour picker, a URL decode) resets it
+  // DURING render rather than in an effect, so the stale text is never painted (#330).
   const [text, setText] = useState(rgb)
-  useEffect(() => setText(rgb), [rgb])
+  const [shownRgb, setShownRgb] = useState(rgb)
+  if (shownRgb !== rgb) {
+    setShownRgb(rgb)
+    setText(rgb)
+  }
 
   // RGBA fields round-trip through the alpha byte; alpha-less (6-hex) fields emit
   // the bare "#rrggbb" so the value still satisfies the field's HEX6 regex.
@@ -94,22 +110,24 @@ export function ColorList({
   // not-yet-committed hex text) across sibling deletions — an index key would
   // unmount the holding row and silently drop the edit. Add/remove splice the
   // ids in lockstep below; a length mismatch (external change, e.g. URL decode,
-  // where no local edit needs preserving) reconciles by index.
-  const idsRef = useRef<number[]>([])
-  const nextId = useRef(0)
-  if (idsRef.current.length !== value.length) {
-    idsRef.current = value.map((_, i) => idsRef.current[i] ?? nextId.current++)
+  // where no local edit needs preserving) reconciles by index. State, not a ref:
+  // a ref written during render survives a render React discards (#330).
+  const [ids, setIds] = useState<number[]>(() => value.map(() => newRowId()))
+  let rowIds = ids
+  if (ids.length !== value.length) {
+    rowIds = value.map((_, i) => ids[i] ?? newRowId())
+    setIds(rowIds)
   }
 
   const addColor = () => {
-    idsRef.current = [...idsRef.current, nextId.current++]
+    setIds([...rowIds, newRowId()])
     // Match the field's hex format: an alpha-less (6-hex) palette gets an opaque
     // "#rrggbb"; everything else (the common 8-hex RGBA case) gets "#rrggbbaa".
     const rgbOnly = value.length > 0 && value[0].length < 9
     onChange([...value, rgbOnly ? '#7df5cf' : '#7df5cf1a'])
   }
   const removeAt = (i: number) => {
-    idsRef.current = idsRef.current.filter((_, j) => j !== i)
+    setIds(rowIds.filter((_, j) => j !== i))
     onChange(value.filter((_, j) => j !== i))
   }
 
@@ -125,7 +143,7 @@ export function ColorList({
       <div className="clist">
         {value.map((hex, i) => (
           <ColorRow
-            key={idsRef.current[i]}
+            key={rowIds[i]}
             hex={hex}
             label={meta.label}
             index={i + 1}

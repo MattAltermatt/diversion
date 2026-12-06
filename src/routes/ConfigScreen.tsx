@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useParams, Link, useNavigate, useLocation, useNavigationType } from 'react-router-dom'
 import { useDiversion } from '../framework/registry'
 import { diversionTitle, useDocumentTitle } from '../framework/useDocumentTitle'
@@ -53,6 +53,7 @@ export function ConfigScreen() {
     if (location.key === mountKey.current) return // first render, not a back/forward
     if (navType === 'POP' && diversion) {
       const params = new URLSearchParams(location.search)
+      // oxlint-disable-next-line react/set-state-in-effect -- browser history IS the external system here: a back/forward replaces the URL under the edit buffer, and applyFreshLoadRandomization rolls a seed, which must not run during render (strict mode renders twice) (#330)
       setConfig(applyFreshLoadRandomization(diversion.schema, decodeConfig(diversion.schema, params), params))
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -79,7 +80,11 @@ export function ConfigScreen() {
   const rafId = useRef<number | null>(null)
   const pendingPath = useRef<string | null>(null)
   const navigateRef = useRef(navigate)
-  navigateRef.current = navigate
+  // Refreshed after commit, not during render (#330): only writeSearch reads it, and
+  // that runs from a rAF, so it always sees the committed navigate.
+  useLayoutEffect(() => {
+    navigateRef.current = navigate
+  })
 
   // Refs only — safe to close over from an effect that never re-subscribes.
   const writeSearch = () => {

@@ -6,7 +6,7 @@ A gallery of independent screensaver-like generative-art "diversions" sharing on
 
 ```bash
 npm run dev      # Vite dev server, pinned to port 5180
-npm test         # vitest run (full suite; ~34s, 8558 tests in 410 files)
+npm test         # vitest run (full suite; ~34s, 8560 tests in 410 files)
 npx vitest run src/diversions/<slug>   # one diversion's co-located tests
 npm run lint     # oxlint --deny-warnings (a new warning fails CI; #308)
 npm run build    # tsc -b && vite build
@@ -18,7 +18,7 @@ npm run check:cache                    # every emitted file has exactly one cach
 node scripts/audit-preflight.mjs <slug> | --next | --unaudited   # gallery-audit brief (#314)
 ```
 
-**Node 24** (`.nvmrc`, `engines.node`, and what both workflows resolve — #307). `nodeVersion.test.ts` fails if `.nvmrc`, `engines.node` and `@types/node`'s major ever disagree, because nothing else compares them: `tsc` never reads `.nvmrc` and `engines` is advisory. Dependabot offering `@types/node` 26 against a Node 24 CI is therefore a red PR, not a silent fourth answer — it already happened on #333. Lint is gated (`--deny-warnings --report-unused-disable-directives`), so a new warning **and** a suppression that has stopped applying both fail. oxlint is deliberately pinned and kept in its own dependabot group: a minor can add default-on rules (1.71→1.82 adds 8 findings, tracked in #330), and bundling that into the weekly batch would hold vite/react/vitest hostage to triaging them.
+**Node 24** (`.nvmrc`, `engines.node`, and what both workflows resolve — #307). `nodeVersion.test.ts` fails if `.nvmrc`, `engines.node` and `@types/node`'s major ever disagree, because nothing else compares them: `tsc` never reads `.nvmrc` and `engines` is advisory. Dependabot offering `@types/node` 26 against a Node 24 CI is therefore a red PR, not a silent fourth answer — it already happened on #333. Lint is gated (`--deny-warnings --report-unused-disable-directives`), so a new warning **and** a suppression that has stopped applying both fail. oxlint is deliberately pinned and kept in its own dependabot group: a minor can add default-on rules (1.71→1.96 added 10 React findings; #330 fixed eight and suppressed two with a stated reason), and bundling that into the weekly batch would hold vite/react/vitest hostage to triaging them.
 
 Dev URLs have **no** `/diversion` prefix (that's prod-only): `http://localhost:5180/d/<slug>/play`. A brand-new diversion folder 404s until the dev server is restarted — Vite's `import.meta.glob` registry doesn't pick it up live.
 

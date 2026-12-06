@@ -44,15 +44,15 @@ const ANNOUNCE_EVERY = 10
  *     without this check the control would warm 27 files and claim 137 pieces work. */
 export function OfflineToggle() {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
-  const [warmed, setWarmed] = useState<{ fingerprint: string } | null>(null)
-  const [current, setCurrent] = useState<string | null>(null)
+  // Both are mount-time reads of things that exist before React does (localStorage,
+  // and the asset map index.html publishes), so a lazy initializer reads them without
+  // the extra render an effect costs (#330). readWarmed is fail-soft; currentFingerprint
+  // trusts the shape index.html publishes, exactly as the effect it replaced did.
+  const [warmed, setWarmed] = useState<{ fingerprint: string } | null>(readWarmed)
+  const [current, setCurrent] = useState<string | null>(currentFingerprint)
   const abort = useRef<AbortController | null>(null)
 
-  useEffect(() => {
-    setWarmed(readWarmed())
-    setCurrent(currentFingerprint())
-    return () => abort.current?.abort()
-  }, [])
+  useEffect(() => () => abort.current?.abort(), [])
 
   // Nothing to offer where nothing can store it: no service worker means no durable
   // cache, and the control would promise something it cannot deliver.

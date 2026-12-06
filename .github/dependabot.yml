@@ -22,7 +22,9 @@ updates:
       # from newly default-on rules (react/refs, react/set-state-in-effect). Since #308
       # made a warning fail CI, a bundled oxlint bump would turn the weekly PR red and
       # hold vite/react/vitest hostage to triaging eight unrelated findings. On its own
-      # it is a readable, deliberate PR instead.
+      # it is a readable, deliberate PR instead. (#330 cleared those eight and moved to
+      # 1.96, which added two more in ConfigScreen; each is now a fix or a directive
+      # with a reason. A future minor may add rules again — that is what this group is for.)
       lint-toolchain:
         patterns:
           - oxlint

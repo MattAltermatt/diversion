@@ -102,6 +102,7 @@ export function LazyPreview({ meta }: { meta: DiversionMeta }) {
     // Orthogonal to the deliberate choice not to gate the FETCH on `slot`.
     if (!isGpu || !near || !mod) return
     let held = acquireGpuSlot()
+    // oxlint-disable-next-line react/set-state-in-effect -- this IS synchronizing with an external system: acquireGpuSlot() mutates the page-wide GPU budget, so it cannot run during render, and `slot` mirrors what it returned (#330)
     setSlot(held)
     let unsub: (() => void) | undefined
     if (!held) {

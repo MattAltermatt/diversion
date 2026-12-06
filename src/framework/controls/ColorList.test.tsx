@@ -76,6 +76,47 @@ describe('ColorList', () => {
     expect((remaining as HTMLInputElement).value).toBe('#abcd')
   })
 
+  it('resyncs a row\'s hex text when its value changes from outside (#330)', () => {
+    const { rerender } = render(<ColorList value={['#1e63ff']} onChange={() => {}} meta={meta} />)
+    const hex = screen.getByRole('textbox') as HTMLInputElement
+    fireEvent.change(hex, { target: { value: '#ab' } }) // partial, uncommitted
+    rerender(<ColorList value={['#ff0000']} onChange={() => {}} meta={meta} />)
+    expect(hex.value).toBe('#ff0000')
+  })
+
+  it('keeps a row added from OUTSIDE mounted across later renders (#330)', () => {
+    // A preset or back/forward grows the list; the new row's id must be stored, not
+    // minted afresh each render, or any later render remounts it and drops an edit.
+    function Harness() {
+      const [v, setV] = useState(['#111111'])
+      return (
+        <>
+          <button onClick={() => setV(['#111111', '#222222'])}>grow</button>
+          <ColorList value={v} onChange={setV} meta={meta} />
+        </>
+      )
+    }
+    render(<Harness />)
+    fireEvent.click(screen.getByRole('button', { name: 'grow' }))
+    const second = screen.getAllByRole('textbox')[1] as HTMLInputElement
+    fireEvent.change(second, { target: { value: '#ab' } }) // uncommitted
+    fireEvent.input(screen.getAllByLabelText(/Colors color 1/)[0], { target: { value: '#00ff00' } })
+    expect((screen.getAllByRole('textbox')[1] as HTMLInputElement).value).toBe('#ab')
+  })
+
+  it('reconciles row count on an external length change by index', () => {
+    const { rerender } = render(
+      <ColorList value={['#111111', '#222222']} onChange={() => {}} meta={meta} />,
+    )
+    const first = screen.getAllByRole('textbox')[0]
+    fireEvent.change(first, { target: { value: '#ab' } })
+    rerender(<ColorList value={['#111111', '#222222', '#333333']} onChange={() => {}} meta={meta} />)
+    const boxes = screen.getAllByRole('textbox') as HTMLInputElement[]
+    expect(boxes.map((b) => b.value)).toEqual(['#ab', '#222222', '#333333'])
+    rerender(<ColorList value={['#111111']} onChange={() => {}} meta={meta} />)
+    expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('#ab')
+  })
+
   it('rewrites only the color bytes when a valid hex is typed', () => {
     const onChange = vi.fn()
     render(<ColorList value={['#1e63ff1f']} onChange={onChange} meta={meta} />)

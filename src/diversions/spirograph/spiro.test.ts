@@ -77,7 +77,7 @@ describe('spiro math', () => {
 
 describe('determinism (same seed → same blooms)', () => {
   it('pickRosette replays an identical sequence for the same seed', () => {
-    const seqA = Array.from({ length: 6 }, (_, __) => 0)
+    const seqA = Array.from({ length: 6 }, () => 0)
     const rngA = mulberry32(42)
     const a = seqA.map(() => pickRosette(rngA))
     const rngB = mulberry32(42)
