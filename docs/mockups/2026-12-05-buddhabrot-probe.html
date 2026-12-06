@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Buddhabrot probe</title>
+<style>
+  html,body{margin:0;height:100%;background:#050507;overflow:hidden}
+  canvas{display:block;width:100vw;height:100vh}
+  #hud{position:fixed;left:12px;bottom:10px;color:#9aa;font:12px ui-monospace,monospace;line-height:1.5;
+       background:rgba(8,16,18,.72);padding:6px 9px;border-radius:6px;max-width:620px}
+  #hud code{color:#e9c9a0}
+</style></head>
+<body>
+<canvas id="cv"></canvas>
+<div id="hud"></div>
+<script id="worker-src" type="text/js-worker">
+// Buddhabrot sampler. Accumulates escape orbits of z <- z^2 + c into per-band histograms
+// and posts DELTAS (the main thread sums them), so several workers can share one image.
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+  t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+let N, bands, maxIter, rnd, h, ox, oy, running=false, samples=0, escapes=0, iters=0, perSec=Infinity;
+// View: the figure upright, real axis vertical, Re=-2 (the "head") at the top.
+const RE0=-2.05, RE1=1.15, IM0=-1.6, IM1=1.6;
+function fresh(){h=[new Float32Array(N*N),new Float32Array(N*N),new Float32Array(N*N)]}
+function batch(count){
+  const sy=N/(RE1-RE0), sx=N/(IM1-IM0), b0=bands[0], b1=bands[1], b2=bands[2];
+  const h0=h[0],h1=h[1],h2=h[2];
+  for(let s=0;s<count;s++){
+    const cr=-2+3*rnd(), ci=-1.5+3*rnd(); samples++;
+    // Skip the main cardioid and the period-2 bulb: they never escape.
+    const q=(cr-.25)*(cr-.25)+ci*ci;
+    if(q*(q+(cr-.25))<.25*ci*ci||(cr+1)*(cr+1)+ci*ci<.0625)continue;
+    let zr=0,zi=0,n=0;
+    for(;n<maxIter;n++){
+      const t=zr*zr-zi*zi+cr; zi=2*zr*zi+ci; zr=t;
+      ox[n]=zr; oy[n]=zi;
+      if(zr*zr+zi*zi>4)break;
+    }
+    iters+=n;
+    if(n>=maxIter)continue;            // never escaped: inside (or undecided) — no orbit
+    escapes++;
+    const len=n+1;
+    // k=0 is z1 = c, the sample itself: stamping it paints the uniform sampling box
+    // as a visible rectangle, so the orbit is stamped from z2 on.
+    for(let k=1;k<len;k++){
+      const row=((ox[k]-RE0)*sy)|0; if(row<0||row>=N)continue;
+      const c1=((oy[k]-IM0)*sx)|0, c2=((-oy[k]-IM0)*sx)|0;   // mirror: the figure is symmetric
+      if(c1>=0&&c1<N){const i=row*N+c1; if(len<=b0)h0[i]++; if(len<=b1)h1[i]++; if(len<=b2)h2[i]++;}
+      if(c2>=0&&c2<N){const i=row*N+c2; if(len<=b0)h0[i]++; if(len<=b1)h1[i]++; if(len<=b2)h2[i]++;}
+    }
+  }
+}
+function loop(){
+  if(!running)return;
+  const t0=performance.now(), quota=perSec*0.35;
+  while(performance.now()-t0<350&&samples<quota)batch(400);
+  const out=h; fresh();
+  postMessage({h:out,samples,escapes,iters},[out[0].buffer,out[1].buffer,out[2].buffer]);
+  samples=escapes=iters=0;
+  setTimeout(loop,Math.max(0,350-(performance.now()-t0)));
+}
+onmessage=e=>{
+  const m=e.data;
+  if(m.type==='start'){N=m.N;bands=m.bands;maxIter=Math.max(...bands);rnd=mulberry32(m.seed);perSec=m.perSec;
+    ox=new Float64Array(maxIter+1);oy=new Float64Array(maxIter+1);fresh();running=true;loop();}
+  if(m.type==='stop')running=false;
+};
+</script>
+<script>
+const q=new URLSearchParams(location.search);
+const num=(k,d)=>q.has(k)?+q.get(k):d;
+const N=num('res',900);                          // histogram is N×N bins
+const BANDS=(q.get('bands')??'5000,500,50').split(',').map(Number);   // R,G,B max orbit length
+const pick=(k,ok,d)=>ok.includes(q.get(k))?q.get(k):d;   // allowlist: these reach innerHTML
+const COLOR=pick('color',['nebula','ember','ice','mono'],'nebula');           // nebula | ember | ice | mono
+const GAMMA=num('gamma',0.5), BRIGHT=num('bright',1.0), QUANT=num('quant',0.9995);
+const BLACK=num('black',0.6);                   // quantile mapped to black: lifts the figure off the haze
+const REVEAL=num('reveal',3);                   // minutes until the figure reads crisp
+const CRISP=6e7*(N*N/810000);                   // samples that read as crisp at res 900 (measured by eye: ~40M already is)
+const DEVELOP=q.get('develop')!=='0';           // 1: brightens as it fills (photograph); 0: auto-exposed noise
+const MOTION=pick('motion',['still','drift','turn'],'drift');          // still | drift | turn
+const CYCLE=num('cycle',10);                    // minutes per exposure; 0 = refine forever
+const WORKERS=num('workers',Math.max(1,Math.min(4,(navigator.hardwareConcurrency||4)-1)));
+let seed=num('seed',(Math.random()*1e9)|0);
+const HUD=q.get('hud')!=='0';
+
+const RAMPS={ // mono palettes: dark -> bright stops
+  ember:[[5,5,7],[60,12,20],[170,50,20],[240,150,50],[255,240,200]],
+  ice:[[5,5,7],[10,30,70],[40,110,170],[150,210,240],[245,250,255]],
+  mono:[[5,5,7],[60,60,70],[150,150,160],[230,230,235],[255,255,255]],
+};
+const BG=[5,5,7];
+
+const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+const img=document.createElement('canvas'); img.width=img.height=N;
+const ictx=img.getContext('2d'), idata=ictx.createImageData(N,N);
+const H=[new Float64Array(N*N),new Float64Array(N*N),new Float64Array(N*N)];
+let totalSamples=0,totalEscapes=0,totalIters=0,rate=0,lastRateT=performance.now(),rateAcc=0;
+let exposureStart=performance.now(), dirty=false, fade=1;
+
+const src=document.getElementById('worker-src').textContent;
+const url=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));
+let workers=[];
+function startWorkers(){
+  workers.forEach(w=>w.terminate());
+  workers=[];
+  for(let i=0;i<WORKERS;i++){
+    const w=new Worker(url);
+    w.onmessage=e=>{const m=e.data;
+      for(let c=0;c<3;c++){const a=H[c],d=m.h[c];for(let j=0;j<a.length;j++)a[j]+=d[j];}
+      totalSamples+=m.samples;totalEscapes+=m.escapes;totalIters+=m.iters;rateAcc+=m.iters;dirty=true;};
+    const perSec=REVEAL>0?CRISP/(REVEAL*60)/WORKERS:Infinity;
+    w.postMessage({type:'start',N,bands:BANDS,seed:(seed+i*7919)>>>0,perSec});
+    workers.push(w);
+  }
+}
+// Scale for a channel: a high quantile over ALL bins (zeros included), so one hot pixel
+// on the real axis cannot dim the figure and the faint haze cannot set the white point.
+// Exact up to a log-binned value histogram (512 bins), one pass over the 810k bins.
+const QB=new Float64Array(512);
+function percentile(a,p){
+  let mx=0;for(let j=0;j<a.length;j++)if(a[j]>mx)mx=a[j];
+  if(mx<=0)return 1;
+  const L=Math.log1p(mx);QB.fill(0);
+  for(let j=0;j<a.length;j++){const v=a[j];if(v>0)QB[Math.min(511,(Math.log1p(v)/L*512)|0)]++;}
+  let need=(1-p)*a.length;
+  for(let b=511;b>=0;b--){need-=QB[b];if(need<=0)return Math.expm1((b+1)/512*L);}
+  return mx;
+}
+function ramp(stops,t){
+  const x=Math.max(0,Math.min(1,t))*(stops.length-1),i=Math.min(stops.length-2,x|0),f=x-i,a=stops[i],b=stops[i+1];
+  return [a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,a[2]+(b[2]-a[2])*f];
+}
+function tonemap(){
+  const d=idata.data;
+  // Develop: until CRISP samples are in, the white point is set where it WILL be, so the
+  // figure brightens as it fills instead of auto-exposing a handful of speckles to white.
+  const under=DEVELOP?Math.max(1,CRISP/Math.max(1,totalSamples)):1;
+  if(COLOR==='nebula'){
+    const s=[0,1,2].map(c=>percentile(H[c],QUANT)*under), b=[0,1,2].map(c=>percentile(H[c],BLACK));
+    for(let j=0,p=0;j<N*N;j++,p+=4){
+      for(let c=0;c<3;c++){const v=Math.min(1,Math.pow(Math.max(0,H[c][j]-b[c])/Math.max(1e-9,s[c]-b[c]),GAMMA)*BRIGHT);
+        d[p+c]=BG[c]+(255-BG[c])*v;}
+      d[p+3]=255;
+    }
+  }else{
+    const stops=RAMPS[COLOR]??RAMPS.ember, A=H[0], s=percentile(A,QUANT)*under, b=percentile(A,BLACK);
+    for(let j=0,p=0;j<N*N;j++,p+=4){
+      const v=Math.min(1,Math.pow(Math.max(0,A[j]-b)/Math.max(1e-9,s-b),GAMMA)*BRIGHT), c=ramp(stops,v);
+      d[p]=c[0];d[p+1]=c[1];d[p+2]=c[2];d[p+3]=255;
+    }
+  }
+  ictx.putImageData(idata,0,0);
+}
+function resize(){const r=devicePixelRatio||1;cv.width=innerWidth*r;cv.height=innerHeight*r;}
+addEventListener('resize',resize);resize();
+
+let lastTone=0;
+function frame(now){
+  const mins=(now-exposureStart)/60000;
+  if(CYCLE>0&&mins>CYCLE){            // fade out over 12 s, then a fresh exposure
+    fade=Math.max(0,1-(mins-CYCLE)*60/12);
+    if(fade===0){seed=(seed*1103515245+12345)>>>0;for(const a of H)a.fill(0);
+      totalSamples=totalEscapes=totalIters=0;exposureStart=now;fade=1;startWorkers();dirty=true;}
+  }
+  if(dirty&&now-lastTone>400){tonemap();dirty=false;lastTone=now;}
+  if(now-lastRateT>1000){rate=rateAcc/((now-lastRateT)/1000);rateAcc=0;lastRateT=now;}
+  const W=cv.width,Hh=cv.height,side=Math.min(W,Hh)*.96;
+  ctx.fillStyle=`rgb(${BG})`;ctx.fillRect(0,0,W,Hh);
+  ctx.save();ctx.translate(W/2,Hh/2);
+  const t=now/1000;
+  if(MOTION==='drift'){ctx.rotate(Math.sin(t*2*Math.PI/97)*.06);ctx.scale(1+.03*Math.sin(t*2*Math.PI/131),1+.03*Math.sin(t*2*Math.PI/131));}
+  if(MOTION==='turn')ctx.rotate(t*2*Math.PI/(20*60));
+  ctx.globalAlpha=fade;ctx.imageSmoothingQuality='high';
+  ctx.drawImage(img,-side/2,-side/2,side,side);
+  ctx.restore();ctx.globalAlpha=1;
+  if(HUD)document.getElementById('hud').innerHTML=
+    `exposure ${mins.toFixed(1)} min · ${(totalSamples/1e6).toFixed(1)}M samples · ${(totalEscapes/1e6).toFixed(2)}M orbits · ${(rate/1e6).toFixed(0)}M iter/s · ${WORKERS} workers · seed ${seed}<br>`+
+    `<code>color</code>=nebula|ember|ice|mono · <code>bands</code>=${BANDS} (R,G,B max orbit length) · <code>gamma</code>=${GAMMA} · <code>bright</code>=${BRIGHT}<br>`+
+    `<code>reveal</code>=${REVEAL} min (0 = flat out) · <code>quant</code>=${QUANT} · <code>black</code>=${BLACK} · <code>develop</code>=${DEVELOP?1:0} · <code>motion</code>=still|drift|turn (${MOTION}) · <code>cycle</code>=${CYCLE} min (0 = forever) · <code>res</code>=${N} · <code>workers</code> · <code>seed</code> · <code>hud=0</code>`;
+  requestAnimationFrame(frame);
+}
+startWorkers();requestAnimationFrame(frame);
+</script>
+</body></html>
