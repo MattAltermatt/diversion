@@ -58,6 +58,24 @@ const ctx2d = (c: HTMLCanvasElement | OffscreenCanvas): CanvasRenderingContext2D
 
 const cssOf = (size: Size, dpr: number): Size => ({ width: size.width / dpr, height: size.height / dpr })
 
+/** Make (first use) and clear this frame's moiré mask, and point `state.moire` at it. */
+function openMask(state: RosetteState, flower: RosetteState['flower'], dpr: number, cx: number, cy: number): CanvasRenderingContext2D {
+  if (!state.mask) {
+    state.mask = offscreen(flower.width, flower.height)
+    state.mctx = ctx2d(state.mask)
+  }
+  const mctx = state.mctx!
+  mctx.setTransform(1, 0, 0, 1, 0, 0)
+  mctx.clearRect(0, 0, state.mask.width, state.mask.height)
+  mctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  const mo = state.moire
+  mo.mask = state.mask as TexImageSource
+  mo.cx = cx
+  mo.cy = cy
+  mo.dpr = dpr
+  return mctx
+}
+
 const zeroStrengths = (): Strengths => ({ tracers: 0, fringe: 0, sheen: 0, moire: 0, stream: 0, glow: 0 })
 
 /** The weather's view of the config. Without float buffers tracers and stream cannot run, so
@@ -176,31 +194,23 @@ const rosette = defineDiversion<typeof rosetteSchema, RosetteState, 'webgl'>({
     const strength = state.st.moire
     const mo = state.moire
     mo.count = 0
-    let mctx: CanvasRenderingContext2D | null = null
-    if (strength <= 0 && state.mask) {
+    const order = paintOrder(state.world)
+    // No moiré strength, or no moiré layer in the world: hold no mask and do no mask work (#425).
+    const wantMask = strength > 0 && order.some(isMoireLayer)
+    if (!wantMask && state.mask) {
       // Off holds no memory (see gl.ts `drop`).
       state.mask.width = state.mask.height = 0
       state.mask = state.mctx = null
     }
-    if (strength > 0) {
-      if (!state.mask) {
-        state.mask = offscreen(flower.width, flower.height)
-        state.mctx = ctx2d(state.mask)
-      }
-      mctx = state.mctx!
-      mctx.setTransform(1, 0, 0, 1, 0, 0)
-      mctx.clearRect(0, 0, state.mask.width, state.mask.height)
-      mctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      mo.mask = state.mask as TexImageSource
-      mo.cx = cx
-      mo.cy = cy
-      mo.dpr = dpr
-    }
-    for (const L of paintOrder(state.world)) {
+    // The mask is cleared only once a moiré layer is about to paint: a cutter has nothing to cut
+    // before that, so a frame with no drawn moiré layer touches the mask not at all.
+    let mctx: CanvasRenderingContext2D | null = null
+    for (const L of order) {
       drawLayer(fctx, L, cx, cy, state.look, cssSize.width, cssSize.height)
-      if (!mctx) continue
+      if (!wantMask) continue
       let slot = -1
       if (isMoireLayer(L) && isDrawn(L) && mo.count < MOIRE_SLOTS) {
+        if (!mctx) mctx = openMask(state, flower, dpr, cx, cy)
         slot = mo.count++
         // The second stripe set swings a few degrees and back, slowly, each layer on its own phase.
         const o = slot * 8
@@ -210,8 +220,7 @@ const rosette = defineDiversion<typeof rosetteSchema, RosetteState, 'webgl'>({
         mo.slots[o + 3] = 0.035 + 0.03 * Math.sin(0.12 * state.clock + L.phase)
         mo.slots[o + 4] = 0.55 * 0.9 * strength * L.alpha
       }
-      // A cutter has nothing to cut until the first moiré layer has painted.
-      if (slot >= 0 || mo.count > 0) drawMoireMask(mctx, L, cx, cy, state.look, cssSize.width, cssSize.height, slot)
+      if (mctx) drawMoireMask(mctx, L, cx, cy, state.look, cssSize.width, cssSize.height, slot)
     }
     fctx.globalAlpha = 1
 

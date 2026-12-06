@@ -424,6 +424,28 @@ describe('rosette effects weather', () => {
     expect(state.mask!.width).toBe(state.flower.width)
   })
 
+  it('moiré on but no moiré layer in the world: no mask, no mask work, flower upload only (#425)', () => {
+    const { state, frame, gl } = mount(cfg({ effects: 'Fixed', ...all1, moire: 1 }))
+    frame(16)
+    expect(state.mask).not.toBe(null)
+    const first = state.mask!
+    // serial % 3 === 1 marks a moiré layer; move every layer off it
+    for (const L of state.world.layers) if (L.serial % 3 === 1) L.serial += 1
+    const spy = vi.mocked(drawMoireMask)
+    spy.mockClear()
+    gl.calls.length = 0
+    frame(16)
+    expect(spy).not.toHaveBeenCalled()
+    expect(state.mask).toBe(null)
+    expect(first.width).toBe(0)
+    expect(state.moire.count).toBe(0)
+    // that frame also shrank the GL mask to one texel; from here on only the flower uploads
+    gl.calls.length = 0
+    frame(16)
+    expect(spy).not.toHaveBeenCalled()
+    expect(gl.calls.filter((c) => c === 'texImage2D' || c === 'texSubImage2D')).toHaveLength(1)
+  })
+
   it('moiré at 0 paints no mask and uploads only the flower', () => {
     const { state, frame, gl } = mount(cfg({ effects: 'Fixed', ...all1, moire: 0 }))
     frame(16) // the first frame also allocates the effect buffers
