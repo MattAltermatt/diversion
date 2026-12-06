@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rosette — probe</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; background: #07070c; overflow: hidden; font: 13px/1.35 system-ui, sans-serif; color: #e8e6f0; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #panel { position: fixed; top: 12px; left: 12px; background: rgba(8,16,18,0.82); border: 1px solid #3a3a46;
+           border-radius: 8px; padding: 10px 12px; display: grid; grid-template-columns: auto auto; gap: 6px 10px; align-items: center; }
+  #panel.hidden { display: none; }
+  #panel label { color: #b8b6c8; }
+  #panel select, #panel input { background: #14141c; color: #e8e6f0; border: 1px solid #6a6a76; border-radius: 4px; padding: 2px 4px; }
+  #panel .hint { grid-column: 1 / 3; color: #8a8898; font-size: 11px; }
+  #fps { position: fixed; right: 12px; bottom: 10px; color: #8a8898; font-size: 11px; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="panel"></div>
+<div id="fps"></div>
+<script>
+// Rosette probe: layers of N centre-anchored shapes, each copy stretching from the
+// centre out to its layer's radius. Big layers sit behind small ones.
+// Every knob is a URL param; the panel rewrites the URL and restarts.
+
+const DEFAULTS = {
+  motion: 'bloom',   // bloom = endless, layers born at the centre grow outward and fade at the edge
+                     // settle = a fixed set of layers grows out one by one, holds, dissolves, reseeds
+                     // breathe = a fixed set of layers, radii gently pulsing, no reseed
+  layers: 8,         // layers on screen (bloom) / in the set (settle, breathe)
+  shapes: 'all',     // all | petal | teardrop | spike | diamond | heart | flame
+  palette: 'lotus',
+  width: 1.0,        // petal width relative to its slot (1 = neighbours just touch at the widest point)
+  spin: 1.0,         // rotation speed multiplier (0 = still)
+  pace: 1.0,         // growth speed multiplier
+  size: 0.95,        // outermost radius as a fraction of the half-short-side
+  edge: 1,           // 1 = light outline on every shape
+  seed: 7,
+};
+
+const PALETTES = {
+  lotus:  { bg: '#0a0710', inks: ['#f2a7c3', '#c45a8f', '#7c3f9e', '#f7d9a8', '#e8708a', '#4b2a6e'] },
+  ember:  { bg: '#0c0606', inks: ['#ffcf6e', '#f08a3c', '#c2402a', '#7a1f2b', '#ffe8b0', '#e05a2c'] },
+  ocean:  { bg: '#04080e', inks: ['#7fe0d8', '#2f9fb8', '#1d5c8f', '#c8f2e6', '#3fc1a8', '#16365e'] },
+  jewel:  { bg: '#06060c', inks: ['#3fa7ff', '#ffcf3f', '#e23f6a', '#3fe0a0', '#a65bff', '#ff8a3f'] },
+  moon:   { bg: '#06070a', inks: ['#e8ecf4', '#9aa6bc', '#5c6880', '#c8d2e4', '#7a86a0', '#3a4458'] },
+};
+
+const SHAPES = ['petal', 'teardrop', 'spike', 'diamond', 'heart', 'flame'];
+
+// ---------- params ----------
+const q = new URLSearchParams(location.search);
+const P = {};
+for (const [k, v] of Object.entries(DEFAULTS)) {
+  const raw = q.get(k);
+  P[k] = raw == null ? v : (typeof v === 'number' ? (Number.isFinite(+raw) ? +raw : v) : raw);
+}
+if (!PALETTES[P.palette]) P.palette = DEFAULTS.palette;
+
+// ---------- rng (mulberry32, unsigned shifts) ----------
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+let rnd = mulberry32(P.seed);
+const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+
+// ---------- colour helpers ----------
+function hex(c) { const n = parseInt(c.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+function mix(a, b, t) { return a.map((x, i) => Math.round(x + (b[i] - x) * t)); }
+const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+
+// ---------- shape paths: local frame, axis along +x from 0 to r, half-width h ----------
+function shapePath(ctx, shape, r, h) {
+  ctx.beginPath();
+  switch (shape) {
+    case 'petal':     // pointed lens
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(r * 0.55, h * 2, r, 0);
+      ctx.quadraticCurveTo(r * 0.55, -h * 2, 0, 0);
+      break;
+    case 'teardrop':  // narrow at the centre, round at the tip
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(r * 0.35, h * 0.9, r * 0.6, h * 1.35, r * 0.82, h * 1.05);
+      ctx.bezierCurveTo(r * 1.02, h * 0.7, r * 1.02, -h * 0.7, r * 0.82, -h * 1.05);
+      ctx.bezierCurveTo(r * 0.6, -h * 1.35, r * 0.35, -h * 0.9, 0, 0);
+      break;
+    case 'spike':     // thin ray
+      ctx.moveTo(0, h * 0.35);
+      ctx.lineTo(r, 0);
+      ctx.lineTo(0, -h * 0.35);
+      ctx.closePath();
+      break;
+    case 'diamond':
+      ctx.moveTo(0, 0);
+      ctx.lineTo(r * 0.62, h);
+      ctx.lineTo(r, 0);
+      ctx.lineTo(r * 0.62, -h);
+      ctx.closePath();
+      break;
+    case 'heart':     // two lobes with a notch at the tip
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(r * 0.4, h * 0.6, r * 0.75, h * 1.5, r * 0.96, h * 0.75);
+      ctx.quadraticCurveTo(r * 1.04, h * 0.2, r * 0.84, 0);
+      ctx.quadraticCurveTo(r * 1.04, -h * 0.2, r * 0.96, -h * 0.75);
+      ctx.bezierCurveTo(r * 0.75, -h * 1.5, r * 0.4, -h * 0.6, 0, 0);
+      break;
+    case 'flame':     // ogee: S-curved sides to a sharp, flicked tip
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(r * 0.3, h * 1.6, r * 0.7, h * 0.9, r, h * 0.25);
+      ctx.bezierCurveTo(r * 0.72, -h * 0.15, r * 0.45, -h * 1.3, 0, 0);
+      break;
+  }
+}
+
+// ---------- layers ----------
+const pal = PALETTES[P.palette];
+const BG = hex(pal.bg);
+let serial = 0;
+function makeLayer(R) {
+  const shape = P.shapes === 'all' ? pick(SHAPES) : (SHAPES.includes(P.shapes) ? P.shapes : 'petal');
+  const n = pick([5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 24]);
+  const ink = hex(pal.inks[serial % pal.inks.length]);
+  const dir = serial % 2 === 0 ? 1 : -1;
+  serial++;
+  return {
+    shape, n, R, ink,
+    rot: rnd() * Math.PI * 2,
+    spin: dir * (0.02 + rnd() * 0.05),            // rad/s
+    width: P.width * (0.75 + rnd() * 0.5),
+    born: 0, r: 0, alpha: 1,
+    phase: rnd() * Math.PI * 2,
+  };
+}
+
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1, RMAX = 100;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = cv.clientWidth; H = cv.clientHeight;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  RMAX = Math.min(W, H) * 0.5 * P.size;
+}
+window.addEventListener('resize', resize);
+resize();
+
+let layers = [];
+let clock = 0;            // seconds, integrated (pace-scaled)
+let cycleStart = 0;
+const TAU = Math.PI * 2;
+const easeOut = (p) => 1 - Math.pow(1 - p, 3);
+
+// bloom: a layer lives LIFE seconds; one is born every LIFE / layers seconds
+const LIFE = 40;
+function bloomInit() {
+  layers = [];
+  const gap = LIFE / P.layers;
+  // pre-age a full set so the first frame is already a bloom, not an empty screen
+  for (let i = P.layers - 1; i >= 0; i--) { const L = makeLayer(RMAX); L.born = -i * gap; layers.push(L); }
+  layers.nextBirth = gap;
+}
+function bloomStep() {
+  const gap = LIFE / P.layers;
+  while (clock >= layers.nextBirth) { const L = makeLayer(RMAX); L.born = layers.nextBirth; layers.push(L); layers.nextBirth += gap; }
+  for (const L of layers) {
+    const p = (clock - L.born) / LIFE;
+    // grows past the outer radius a little while it fades, so it leaves rather than stops
+    L.r = RMAX * 1.12 * Math.pow(Math.min(Math.max(p, 0), 1), 0.75);
+    L.alpha = p < 0.06 ? p / 0.06 : p > 0.82 ? Math.max(0, (1 - p) / 0.18) : 1;
+  }
+  layers = Object.assign(layers.filter((L) => clock - L.born < LIFE), { nextBirth: layers.nextBirth });
+}
+
+// settle: biggest layer first, each grows out GROW s, staggered STAGGER s; hold, fade, reseed
+const GROW = 6, STAGGER = 3.2, HOLD = 14, FADE = 4;
+function settleInit() {
+  layers = [];
+  for (let i = 0; i < P.layers; i++) {
+    const R = RMAX * (1 - (i / P.layers) * 0.85);
+    const L = makeLayer(R); L.born = cycleStart + i * STAGGER; layers.push(L);
+  }
+}
+function settleStep() {
+  const end = (P.layers - 1) * STAGGER + GROW;
+  const t = clock - cycleStart;
+  if (t > end + HOLD + FADE) { cycleStart = clock; settleInit(); return settleStep(); }
+  const fade = t > end + HOLD ? 1 - (t - end - HOLD) / FADE : 1;
+  for (const L of layers) {
+    const p = Math.min(Math.max((clock - L.born) / GROW, 0), 1);
+    L.r = L.R * easeOut(p);
+    L.alpha = Math.min(1, p * 4) * fade;
+  }
+}
+
+// breathe: a fixed set, each radius pulsing on its own slow period
+function breatheInit() { settleInit(); for (const L of layers) L.born = -999; }
+function breatheStep() {
+  for (const L of layers) {
+    L.r = L.R * (0.86 + 0.14 * Math.sin(clock * 0.25 + L.phase));
+    L.alpha = 1;
+  }
+}
+
+const MODES = { bloom: [bloomInit, bloomStep], settle: [settleInit, settleStep], breathe: [breatheInit, breatheStep] };
+const [init, step] = MODES[P.motion] || MODES.bloom;
+init();
+
+function drawLayer(L, cx, cy) {
+  if (L.r < 1 || L.alpha <= 0.002) return;
+  // capped: at low N the slot is so wide that a full-width shape merges into one hull
+  const h = L.r * Math.min(Math.sin(Math.PI / L.n), 0.3) * L.width;
+  const rot = L.rot + clock * L.spin * P.spin;
+  // dark at the heart, full ink at the tip, so overlapping layers read by their edges
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, L.r);
+  g.addColorStop(0, rgba(mix(L.ink, BG, 0.75), L.alpha));
+  g.addColorStop(0.55, rgba(mix(L.ink, BG, 0.3), L.alpha));
+  g.addColorStop(1, rgba(L.ink, L.alpha));
+  const edge = rgba(mix(L.ink, [255, 255, 255], 0.45), 0.85 * L.alpha);
+  // Rotational symmetry needs "the copy at the larger angle is on top" EVERYWHERE, but a
+  // painter's order is linear and the circle is not, so a single pass always has one seam
+  // (and near the hub a copy overlaps k±2, k±3, so repainting copy 0 alone does not close
+  // it). Two passes, each clipped to one screen half-plane: each paints every copy in
+  // increasing angle starting 90° before its half, so the seam falls outside the clip.
+  // The halves partition the plane on a device-pixel-aligned line, so no pixel is painted
+  // twice (a fading layer stays uniform) and the clip edge has no antialiased seam.
+  ctx.save();
+  ctx.translate(cx, cy);
+  for (const half of [0, 1]) {           // 0: below the centre line (angles 0..π), 1: above (π..2π)
+    const start = half === 0 ? -Math.PI / 2 : Math.PI / 2;
+    ctx.save();
+    ctx.beginPath();
+    if (half === 0) ctx.rect(-cx - 2, 0, W + 4, H);
+    else ctx.rect(-cx - 2, -H, W + 4, H);
+    ctx.clip();
+    const order = [];
+    for (let k = 0; k < L.n; k++) {
+      const a = rot + (k * Math.PI * 2) / L.n;
+      order.push([(((a - start) % TAU) + TAU) % TAU, a]);
+    }
+    order.sort((p, q) => p[0] - q[0]);
+    for (const [, a] of order) {
+      ctx.save();
+      ctx.rotate(a);
+      shapePath(ctx, L.shape, L.r, h);
+      ctx.fillStyle = g;
+      ctx.fill();
+      if (P.edge) { ctx.lineWidth = 1; ctx.strokeStyle = edge; ctx.stroke(); }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+let last = performance.now(), frames = 0, fpsT = 0;
+const fpsEl = document.getElementById('fps');
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  clock += dt * P.pace;
+  step();
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = pal.bg;
+  ctx.fillRect(0, 0, W, H);
+  // big (behind) to small (front)
+  // Paint order by a key that never changes while a layer lives: Bloom by birth (older is
+  // bigger), Settle/Breathe by target radius. Sorting by the CURRENT radius swaps whole
+  // layers front/back in one frame when Breathe's pulsing radii cross.
+  const order = P.motion === 'bloom' || !MODES[P.motion]
+    ? [...layers].sort((a, b) => a.born - b.born)
+    : [...layers].sort((a, b) => b.R - a.R);
+  // Centre on a device-pixel boundary so the two half-plane clips meet without an
+  // antialiased seam.
+  const cx = Math.round((W / 2) * DPR) / DPR, cy = Math.round((H / 2) * DPR) / DPR;
+  for (const L of order) drawLayer(L, cx, cy);
+  frames++; fpsT += dt;
+  if (fpsT > 1) { fpsEl.textContent = `${Math.round(frames / fpsT)} fps · ${layers.length} layers · H hides panel`; frames = 0; fpsT = 0; }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------- panel ----------
+const panel = document.getElementById('panel');
+const fields = [
+  ['motion', ['bloom', 'settle', 'breathe']],
+  ['shapes', ['all', ...SHAPES]],
+  ['palette', Object.keys(PALETTES)],
+  ['layers', 'number'], ['width', 'number'], ['spin', 'number'], ['pace', 'number'], ['size', 'number'], ['edge', [ '1', '0' ]], ['seed', 'number'],
+];
+for (const [k, opts] of fields) {
+  const lab = document.createElement('label'); lab.textContent = k; panel.appendChild(lab);
+  let el;
+  if (Array.isArray(opts)) {
+    el = document.createElement('select');
+    for (const o of opts) { const op = document.createElement('option'); op.value = op.textContent = o; el.appendChild(op); }
+  } else { el = document.createElement('input'); el.type = 'number'; el.step = k === 'seed' || k === 'layers' ? '1' : '0.1'; el.style.width = '70px'; }
+  el.value = String(P[k]);
+  el.setAttribute('aria-label', k);
+  el.addEventListener('change', () => { q.set(k, el.value); location.search = q.toString(); });
+  panel.appendChild(el);
+}
+const hint = document.createElement('div'); hint.className = 'hint'; hint.textContent = 'Changes rewrite the URL and restart. H hides this.'; panel.appendChild(hint);
+window.addEventListener('keydown', (e) => { if (e.key === 'h' || e.key === 'H') panel.classList.toggle('hidden'); });
+if (q.get('panel') === '0') panel.classList.add('hidden');
+</script>
+</body>
+</html>
