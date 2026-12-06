@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { staleShell } from './staleShell'
 import { currentFingerprint, readWarmed, writeWarmed } from './offlineState'
 import type { WarmProgress } from './offlineWarm'
 
@@ -67,7 +68,15 @@ export function OfflineToggle() {
     // let the abandoned run write over the new one's state.
     const mine = () => abort.current === controller && !controller.signal.aborted
     try {
-      const { collectTargets, warmAll, verifyCached } = await import('./offlineWarm')
+      // The engine is a lazy chunk too: on a stale shell after a deploy its old name
+      // 404s here. Only THIS failure asks the healer, which reloads only with proof
+      // of a newer worker (#426); a failed warm is the toggle's own business.
+      const { collectTargets, warmAll, verifyCached } = await import('./offlineWarm').catch(
+        (err: unknown) => {
+          void staleShell().onChunkLoadFailure()
+          throw err
+        },
+      )
       if (!mine()) return
       const base = import.meta.env.BASE_URL
       const { urls, chunkCount, fingerprint } = await collectTargets(base, controller.signal)

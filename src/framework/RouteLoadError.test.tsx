@@ -154,3 +154,32 @@ describe('reloadForFreshChunks (#292)', () => {
     expect(reload).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('stale-shell self-heal on the route error screen (#426)', () => {
+  it('asks the healer once on mount, so a stale shell reloads without a press', () => {
+    const autoHeal = vi.fn().mockResolvedValue(false)
+    renderInRouter(<RouteLoadError autoHeal={autoHeal} />)
+    expect(autoHeal).toHaveBeenCalledTimes(1)
+  })
+
+  it('the button waits for the NEW worker to take control before reloading', async () => {
+    const reload = vi.fn()
+    vi.stubGlobal('location', { reload })
+    const update = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', {
+      serviceWorker: { getRegistration: vi.fn().mockResolvedValue({ update }) },
+    })
+    let swap!: (v: boolean) => void
+    const waitForFreshShell = vi.fn(() => new Promise<boolean>((r) => (swap = r)))
+
+    const done = reloadForFreshChunks({ waitForFreshShell })
+    await new Promise((r) => setTimeout(r, 0))
+    // update() has settled, but the new worker has not taken the page yet: reloading
+    // now would be served the same stale shell by the old one.
+    expect(waitForFreshShell).toHaveBeenCalled()
+    expect(reload).not.toHaveBeenCalled()
+    swap(true)
+    await done
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+})

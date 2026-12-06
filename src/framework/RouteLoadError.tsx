@@ -2,8 +2,9 @@
    component's button performs; it is exported so its fail-soft paths can be tested without
    rendering, and stays here beside its only caller. Cost: editing this file full-reloads
    rather than hot-reloads, and on a seedless URL a reload re-rolls the seed (#308). */
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
+import { staleShell, type Healer } from './staleShell'
 
 /** How long to wait for the service-worker update check before reloading anyway.
  *  On a captive portal or a half-open connection that fetch can stay pending
@@ -35,8 +36,11 @@ const UPDATE_TIMEOUT_MS = 2000
  *
  *  Fail-soft throughout: no SW in dev, none on an unsupported browser, a rejected
  *  update, and a hanging one must all still reload. */
-export async function reloadForFreshChunks(): Promise<void> {
+export async function reloadForFreshChunks(
+  injected?: Pick<Healer, 'waitForFreshShell'>,
+): Promise<void> {
   try {
+    const healer = injected ?? staleShell()
     if (navigator.onLine !== false) {
       const reg = await navigator.serviceWorker?.getRegistration()
       if (reg) {
@@ -45,6 +49,11 @@ export async function reloadForFreshChunks(): Promise<void> {
           new Promise((resolve) => setTimeout(resolve, UPDATE_TIMEOUT_MS)),
         ])
       }
+      // update() settles when the new worker starts INSTALLING, not when it controls
+      // the page — reload in between and the OLD worker serves the same stale shell
+      // (#426). So wait for the swap too. Returns at once on an uncontrolled page, or
+      // one already swapped; bounded either way.
+      await healer.waitForFreshShell(UPDATE_TIMEOUT_MS)
     }
   } catch {
     // A failed update check is not a reason to withhold the reload.
@@ -89,9 +98,23 @@ function useOnline(): boolean {
  *     shell, same route, same missing chunk — so promising "reloading usually fixes
  *     it" here would be a one-button loop. Say what is actually true instead. The
  *     button stays, because connectivity can return between render and press. */
-export function RouteLoadError({ onRetry = reloadForFreshChunks }: { onRetry?: () => void }) {
+export function RouteLoadError({
+  onRetry = () => void reloadForFreshChunks(),
+  autoHeal = () => staleShell().onChunkLoadFailure(),
+}: {
+  onRetry?: () => void
+  /** Reloads by itself when the page is provably a stale shell (#426), so the viewer
+   *  usually never sees this screen for a deploy; otherwise it is a no-op and the
+   *  screen below stands. */
+  autoHeal?: () => Promise<boolean>
+}) {
   const online = useOnline()
   const [retrying, setRetrying] = useState(false)
+  useEffect(() => {
+    void autoHeal()
+    // Once per mount: the boundary keys on slug, so a new failure is a new mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const retry = () => {
     setRetrying(true)

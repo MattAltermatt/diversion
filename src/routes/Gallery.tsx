@@ -5,6 +5,7 @@ import { listDiversions, loadDiversion, peekDiversion } from '../framework/regis
 import { AnimationHost } from '../framework/AnimationHost'
 import { DiversionErrorBoundary } from '../framework/DiversionErrorBoundary'
 import { acquireGpuSlot, releaseGpuSlot, subscribeGpuSlot } from '../framework/gpuBudget'
+import { staleShell } from '../framework/staleShell'
 import type { Diversion, DiversionMeta } from '../framework/types'
 
 // Lazy-mount the live preview so the gallery never holds more than a screenful of
@@ -79,10 +80,13 @@ export function LazyPreview({ meta }: { meta: DiversionMeta }) {
       (d) => {
         if (live && d) setMod(d)
       },
-      // Swallowed on purpose: a tile whose chunk fails to load stays the same dark
-      // placeholder it already shows while waiting for a GPU slot. There is no
-      // Suspense boundary in the grid, so one dead chunk cannot blank a row.
-      () => {},
+      // A tile whose chunk fails to load stays the same dark placeholder it already
+      // shows while waiting for a GPU slot. There is no Suspense boundary in the grid,
+      // so one dead chunk cannot blank a row. If the failure is a stale shell after a
+      // deploy, the healer reloads the page once for every tile (#426).
+      () => {
+        void staleShell().onChunkLoadFailure()
+      },
     )
     return () => {
       live = false

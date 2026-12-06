@@ -140,9 +140,11 @@ export default defineConfig(({ command, isPreview }) => ({
       // that cleanupOutdatedCaches cannot touch (it filters on '-precache-'), so they
       // survive an activation. Their PRECACHED shared-chunk dependencies do not — a
       // stale document can therefore still fail a lazy import whose dep was evicted
-      // and is 404 on Pages. Narrow (a document holding a chunk has usually resolved
-      // its deps already) but real, and #292 makes it terminal for that id until a
-      // reload. The SW neither causes nor cures that; it behaves the same without one.
+      // and is 404 on Pages. NOT narrow (#426): navigations are served from the
+      // precached index.html, so the first visit after every deploy runs the old shell
+      // and every changed, never-opened piece asks for a filename that is gone.
+      // framework/staleShell.ts heals it with one reload once the new worker has
+      // taken the page — failure-driven, so a running piece is never restarted.
       registerType: 'autoUpdate',
       // public/manifest.webmanifest is hand-authored and guarded by manifest.test.ts
       // (its missing `id` is load-bearing on this shared origin). Letting the plugin
