@@ -303,6 +303,32 @@ width** — a phone in landscape is 932px and a finger is no more precise there.
   - **Device loss needs a published seam, because WebGPU has no event (#300).** Loss arrives as the device's one-shot `lost` promise, visible only to whoever awaited `getSharedDevice()` — i.e. the diversion, deep inside `setup()`, not the host that owns the loop. So `webgpu.ts` publishes `onSharedDeviceLost(cb)` (fired once per device, **after** the cache drop, listener throws swallowed) and `AnimationHost` subscribes for `kind: 'webgpu'` and runs the same `freeRun` → `setup()` rebuild the WebGL restore path uses. Before it, a GPU-process restart / driver reset / sleep-wake froze **all three** webgpu pieces at once (they share the device) on their last frame while the chrome went on claiming they animated — fps counting up, ⏸ showing, no pause source, no boundary — because operations on a lost device are silent no-ops per spec. `forceNew` had been documented as the recovery mechanism with **zero production callers**; a unit test that exercises a recovery path nothing calls is green and worthless. The subscription is page-level and can resolve a tick late, so the callback checks `runRef.current === run` as well as unsubscribing in cleanup.
 - **Run persistence / resume seam (`resumeConfig` + `armPersistence` + `clearPersistedRun`, #226; `boxcar2d` is the reference):** a diversion that persists a *bred* runtime (not just its config) owns its own `localStorage` (versioned, fail-soft — every read returns null on corrupt/stale/quota, never throws) and exposes three optional `Diversion` hooks the framework routes. **Resume is Play-screen only** (the Config screen mounts a live `AnimationHost` preview — resuming there would desync form ⇄ preview). `PlayScreen` calls `resumeConfig(params, direct)` where `direct = navType==='POP'` (a reload / bookmark / back-forward, NOT an in-app `<Link>` Play click — so a just-configured world is always honored); resume fires only on a **direct seedless** load, and an explicit `?seed=N` is always a fresh reproducible run. Two seams that bit hard and MUST be kept: **(1)** the resume decision can't be re-derived inside `setup()` (it only sees `config`, which can't tell a seedless resume from an explicit `?seed` that happens to match) — it's stashed by `resumeConfig` in a module var that `setup()` reads but **must NOT clear** (React strict-mode double-invokes `setup()` in dev). **(2)** persistence-*arming* is a SEPARATE concern from resume, owned by a `PlayScreen` effect with cleanup (`armPersistence(config)` on mount, `armPersistence(null)` on unmount) — NOT a sticky flag set inside `resumeConfig`, or it leaks across in-app navigations and the Config-preview / Gallery-thumbnail mounts (which never arm) silently clobber the bred run. Belt-and-suspenders: the auto-save is additionally gated on `sameRun(armedConfig, cfg)` so a stale arming can't write a foreign config. Verify the clobber path by clicking the **in-app** `← config` `<Link>` (SPA nav keeps module state alive) — a full-page reload re-inits modules and hides the leak. Determinism keystone: since only `PlayScreen` calls these hooks, the codec / "same seed = same run" tests never resume and never persist.
 
+- **A slow feedback fade needs a FLOAT buffer, and "has the extension" is not "has a float
+  target" (Rosette effects, 2026-12-05).** An 8-bit ping-pong multiplied by `e^(−s/τ)` each frame
+  rounds the last few levels to themselves, so a trail never reaches zero and freezes into a hard
+  ghost. Use `RGBA16F`, and probe for it with `EXT_color_buffer_float` **and** a framebuffer that
+  `checkFramebufferStatus` calls complete; without both, don't schedule the feedback effects at all
+  (Rosette's weather zeroes their caps) rather than fall back to 8-bit.
+- **Canvas 2D pattern fills are a frame-budget cliff at density; move them to the GPU as an INDEX
+  MASK (Rosette moiré, 2026-12-05).** Two rotated `createPattern` fills per copy cost ~95 dropped
+  frames in 10 s at 16 layers × 32 copies, while the default form showed nothing — measure the
+  densest form the schema allows, not the default. The fix that kept the look: the 2D side paints a
+  second canvas with **codes, not colours** (`rgb(slot·16, j·8, 0)`, where `j` is the copy's place
+  in its half's **paint order**, every other layer and outline cutting it with `destination-out` in
+  the same order, so occlusion is exact), the mask is uploaded **unpremultiplied** to a `NEAREST`
+  texture, and the shader rebuilds each copy's angle from a per-slot base plus `j·2π/n`. The code
+  spacing is the point: an antialiased edge blends two codes, and rounding to the nearest multiple
+  recovers one of them only **when they are adjacent**. Codes by *copy number* were the first
+  version and failed review — copy numbers jump n−1 → 0 mid-pass, so that edge decoded to a valid but
+  WRONG angle (6,259 blended pixels, 42 far-off); paint-order codes are adjacent wherever copies
+  overlap (0 far-off). Two moiré LAYERS meeting (slot k over k+2) can still mis-decode a 1 px edge;
+  outlines (on by default) cut the mask exactly there and hide it.
+- **An ambient scheduler wants ONE arrival clock, not a timer per item (Rosette weather).** With
+  six independent rest timers, "nothing on" is roughly the product of six rest fractions — 0.6 %
+  against a 10–30 % target — and no duration choice moves it. One seeded arrival stream makes
+  nothing-on a direct function of one gap knob. And an item that starts on a tick must not also
+  advance on that tick, or its envelope opens with a visible one-tick step; only the golden vector
+  caught it.
 - **The only thing that makes a measured threshold worth writing down is a mutation that
   kills it (Soap Film #363, 2026-09-15).** Three panel rounds over a spec and a plan found
   ten separate tests that were green and worthless — a wash-out bound whose mutant scored

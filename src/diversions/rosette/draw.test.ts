@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { copyOrder, drawLayer, hexToRgb, mixRgb, rgbaStr } from './draw'
+import {
+  COPY_STEP, copyOrder, drawLayer, drawMoireMask, hexToRgb, maskBase, MAX_COPIES, mixRgb, MOIRE_SLOTS, rgbaStr, SLOT_STEP,
+} from './draw'
+import { COPY_OPTIONS } from './schema'
 import { halfWidth, sampleOutline } from './shapes'
 import type { Layer, Look, Rgb, ShapeName } from './types'
 
@@ -276,6 +279,92 @@ describe('drawLayer calls', () => {
       [0.55, rgbaStr(mixRgb(inks[1], bg, 0.3), 0.5)],
       [1, 'rgba(200,100,50,0.5)'],
     ])
+  })
+})
+
+describe('moiré index mask', () => {
+  /** Per copy, in order: the rotate angle, then the composite op, fill style and fill that follow. */
+  function copies(calls: Call[]) {
+    const out: { ang: number; op: unknown; style: unknown }[] = []
+    let op: unknown = 'source-over'
+    let style: unknown = null
+    let ang = NaN
+    for (const c of calls) {
+      if (c.name === 'rotate') ang = c.args[0] as number
+      else if (c.name === 'set:globalCompositeOperation') op = c.args[0]
+      else if (c.name === 'set:fillStyle') style = c.args[0]
+      else if (c.name === 'fill') out.push({ ang, op, style })
+    }
+    return out
+  }
+
+  it('drawLayer itself draws no stripes on any layer', () => {
+    for (const serial of [0, 1, 4]) {
+      const { ctx, calls } = recorder()
+      drawLayer(ctx, layer({ serial, n: 7 }), CX, CY, look(), W, H)
+      expect(names(calls).filter((x) => x === 'fill')).toHaveLength(2 * 7)
+    }
+  })
+
+  it('a moiré slot writes slot and paint-order codes opaquely; base + j·step is the angle painted', () => {
+    for (const L of [layer({ serial: 4, n: 9, alpha: 0.6, ang: 0.3 }), layer({ serial: 1, n: 32, ang: 5.9 })]) {
+      const pic = recorder()
+      drawLayer(pic.ctx, L, CX, CY, look(), W, H)
+      const { ctx, calls, alpha } = recorder()
+      drawMoireMask(ctx, L, CX, CY, look(), W, H, 3)
+      const got = copies(calls)
+      expect(got.map((c) => c.ang)).toEqual(copies(pic.calls).map((c) => c.ang))
+      expect(got).toHaveLength(2 * L.n)
+      got.forEach((c, i) => {
+        const half = i < L.n ? 0 : 1
+        const j = i % L.n
+        expect(c.op).toBe('source-over')
+        expect(c.style).toBe(`rgb(${3 * SLOT_STEP},${j * COPY_STEP},0)`)
+        // what the shader rebuilds from the code is the angle actually painted
+        const rebuilt = maskBase(L, half) + (j * 2 * Math.PI) / L.n
+        expect(Math.cos(rebuilt - c.ang)).toBeCloseTo(1, 12)
+      })
+      expect(alpha()).toBe(1)
+    }
+  })
+
+  it('every code fits a byte at the schema maxima (16 slots, 32 copies)', () => {
+    expect(MAX_COPIES).toBe(Math.max(...COPY_OPTIONS.map(Number)))
+    expect((MOIRE_SLOTS - 1) * SLOT_STEP).toBeLessThanOrEqual(255)
+    expect((MAX_COPIES - 1) * COPY_STEP).toBeLessThanOrEqual(255)
+  })
+
+  it('any other layer cuts the mask by its own alpha; every outline cuts it too', () => {
+    const L = layer({ serial: 2, n: 5, alpha: 0.4 })
+    const { ctx, calls } = recorder()
+    drawMoireMask(ctx, L, CX, CY, look(), W, H, -1)
+    for (const c of copies(calls)) {
+      expect(c.op).toBe('destination-out')
+      expect(c.style).toBe('rgba(0,0,0,0.4)')
+    }
+    const strokes = calls.flatMap((c, i) => (c.name === 'stroke' ? [i] : []))
+    expect(strokes).toHaveLength(2 * L.n)
+    const last = (i: number, prop: string) => calls.slice(0, i).filter((c) => c.name === `set:${prop}`).pop()?.args[0]
+    for (const i of strokes) {
+      expect(last(i, 'globalCompositeOperation')).toBe('destination-out')
+      expect(last(i, 'strokeStyle')).toBe(rgbaStr([0, 0, 0], 0.85 * 0.4))
+    }
+    const off = recorder()
+    drawMoireMask(off.ctx, L, CX, CY, look({ outline: false }), W, H, 0)
+    expect(names(off.calls)).not.toContain('stroke')
+  })
+
+  it('leaves the context as it found it, and skips a layer drawLayer skips', () => {
+    const { ctx, calls } = recorder()
+    drawMoireMask(ctx, layer({ serial: 1, n: 6 }), CX, CY, look(), W, H, 0)
+    const n = names(calls)
+    expect(n.filter((x) => x === 'save')).toHaveLength(n.filter((x) => x === 'restore').length)
+    expect(calls.filter((c) => c.name === 'set:globalCompositeOperation').pop()?.args[0]).toBe('source-over')
+    for (const over of [{ r: 0.5 }, { alpha: 0.001 }]) {
+      const z = recorder()
+      drawMoireMask(z.ctx, layer({ serial: 1, ...over }), CX, CY, look(), W, H, 0)
+      expect(z.calls).toHaveLength(0)
+    }
   })
 })
 

@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rosette — liquid light probe</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; background: #07070c; overflow: hidden; font: 13px/1.35 system-ui, sans-serif; color: #e8e6f0; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #gl { position: fixed; inset: 0; }
+  body.gl #cv { visibility: hidden; }
+  #panel { position: fixed; top: 12px; left: 12px; background: rgba(8,16,18,0.82); border: 1px solid #3a3a46;
+           border-radius: 8px; padding: 10px 12px; display: grid; grid-template-columns: auto auto; gap: 6px 10px; align-items: center; }
+  #panel.hidden { display: none; }
+  #panel label { color: #b8b6c8; }
+  #panel select, #panel input { background: #14141c; color: #e8e6f0; border: 1px solid #6a6a76; border-radius: 4px; padding: 2px 4px; }
+  #panel .hint { grid-column: 1 / 3; color: #8a8898; font-size: 11px; }
+  #fps { position: fixed; right: 12px; bottom: 10px; color: #8a8898; font-size: 11px; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<canvas id="gl"></canvas>
+<div id="panel"></div>
+<div id="fps"></div>
+<script>
+// Rosette probe: layers of N centre-anchored shapes, each copy stretching from the
+// centre out to its layer's radius. Big layers sit behind small ones.
+// Every knob is a URL param; the panel rewrites the URL and restarts.
+// Liquid-light variant: the flower is drawn to its own buffer, then composited with a
+// blurred additive halo (pool) and/or a slowly zooming, fading feedback wake (stream).
+
+const DEFAULTS = {
+  motion: 'bloom',   // bloom = endless, layers born at the centre grow outward and fade at the edge
+                     // settle = a fixed set of layers grows out one by one, holds, dissolves, reseeds
+                     // breathe = a fixed set of layers, radii gently pulsing, no reseed
+  layers: 8,         // layers on screen (bloom) / in the set (settle, breathe)
+  shapes: 'all',     // all | petal | teardrop | spike | diamond | heart | flame
+  palette: 'lotus',
+  width: 1.0,        // petal width relative to its slot (1 = neighbours just touch at the widest point)
+  spin: 1.0,         // rotation speed multiplier (0 = still)
+  pace: 1.0,         // growth speed multiplier
+  size: 0.95,        // outermost radius as a fraction of the half-short-side
+  edge: 1,           // 1 = light outline on every shape
+  seed: 7,
+  fx: 'none',        // none | stream (A: light peels off and flows outward) | pool (B: halos bleed in place) | both (C)
+  glow: 1.0,         // pool: halo strength
+  flow: 1.0,         // stream: wake strength
+  sheen: 0.33,       // oil-slick sheen strength (1 = the first, loud mock)
+  fx2: '',          // comma list of extra effects: hue, tracers, warp, fringe, pulse, sheen, moire
+  drift: 20,         // stream: degrees of hue the wake shifts per second as it flows
+};
+
+const PALETTES = {
+  lotus:  { bg: '#0a0710', inks: ['#f2a7c3', '#c45a8f', '#7c3f9e', '#f7d9a8', '#e8708a', '#4b2a6e'] },
+  ember:  { bg: '#0c0606', inks: ['#ffcf6e', '#f08a3c', '#c2402a', '#7a1f2b', '#ffe8b0', '#e05a2c'] },
+  ocean:  { bg: '#04080e', inks: ['#7fe0d8', '#2f9fb8', '#1d5c8f', '#c8f2e6', '#3fc1a8', '#16365e'] },
+  jewel:  { bg: '#06060c', inks: ['#3fa7ff', '#ffcf3f', '#e23f6a', '#3fe0a0', '#a65bff', '#ff8a3f'] },
+  moon:   { bg: '#06070a', inks: ['#e8ecf4', '#9aa6bc', '#5c6880', '#c8d2e4', '#7a86a0', '#3a4458'] },
+};
+
+const SHAPES = ['petal', 'teardrop', 'spike', 'diamond', 'heart', 'flame'];
+
+// ---------- params ----------
+const q = new URLSearchParams(location.search);
+const P = {};
+for (const [k, v] of Object.entries(DEFAULTS)) {
+  const raw = q.get(k);
+  P[k] = raw == null ? v : (typeof v === 'number' ? (Number.isFinite(+raw) ? +raw : v) : raw);
+}
+if (!PALETTES[P.palette]) P.palette = DEFAULTS.palette;
+
+// ---------- rng (mulberry32, unsigned shifts) ----------
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+let rnd = mulberry32(P.seed);
+const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+
+// ---------- colour helpers ----------
+function hex(c) { const n = parseInt(c.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+function mix(a, b, t) { return a.map((x, i) => Math.round(x + (b[i] - x) * t)); }
+const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+
+// ---------- shape paths: local frame, axis along +x from 0 to r, half-width h ----------
+function shapePath(ctx, shape, r, h) {
+  ctx.beginPath();
+  switch (shape) {
+    case 'petal':     // pointed lens
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(r * 0.55, h * 2, r, 0);
+      ctx.quadraticCurveTo(r * 0.55, -h * 2, 0, 0);
+      break;
+    case 'teardrop':  // narrow at the centre, round at the tip
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(r * 0.35, h * 0.9, r * 0.6, h * 1.35, r * 0.82, h * 1.05);
+      ctx.bezierCurveTo(r * 1.02, h * 0.7, r * 1.02, -h * 0.7, r * 0.82, -h * 1.05);
+      ctx.bezierCurveTo(r * 0.6, -h * 1.35, r * 0.35, -h * 0.9, 0, 0);
+      break;
+    case 'spike':     // thin ray
+      ctx.moveTo(0, h * 0.35);
+      ctx.lineTo(r, 0);
+      ctx.lineTo(0, -h * 0.35);
+      ctx.closePath();
+      break;
+    case 'diamond':
+      ctx.moveTo(0, 0);
+      ctx.lineTo(r * 0.62, h);
+      ctx.lineTo(r, 0);
+      ctx.lineTo(r * 0.62, -h);
+      ctx.closePath();
+      break;
+    case 'heart':     // two lobes with a notch at the tip
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(r * 0.4, h * 0.6, r * 0.75, h * 1.5, r * 0.96, h * 0.75);
+      ctx.quadraticCurveTo(r * 1.04, h * 0.2, r * 0.84, 0);
+      ctx.quadraticCurveTo(r * 1.04, -h * 0.2, r * 0.96, -h * 0.75);
+      ctx.bezierCurveTo(r * 0.75, -h * 1.5, r * 0.4, -h * 0.6, 0, 0);
+      break;
+    case 'flame':     // ogee: S-curved sides to a sharp, flicked tip
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(r * 0.3, h * 1.6, r * 0.7, h * 0.9, r, h * 0.25);
+      ctx.bezierCurveTo(r * 0.72, -h * 0.15, r * 0.45, -h * 1.3, 0, 0);
+      break;
+  }
+}
+
+// ---------- layers ----------
+const pal = PALETTES[P.palette];
+const BG = hex(pal.bg);
+let serial = 0;
+function makeLayer(R) {
+  const shape = P.shapes === 'all' ? pick(SHAPES) : (SHAPES.includes(P.shapes) ? P.shapes : 'petal');
+  const n = pick([5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 24]);
+  const ink = hex(pal.inks[serial % pal.inks.length]);
+  const dir = serial % 2 === 0 ? 1 : -1;
+  const striped = serial % 3 === 1;   // moire: about one layer in three (no rng draw)
+  serial++;
+  return {
+    shape, n, R, ink, striped,
+    rot: rnd() * Math.PI * 2,
+    spin: dir * (0.02 + rnd() * 0.05),            // rad/s
+    width: P.width * (0.75 + rnd() * 0.5),
+    born: 0, r: 0, alpha: 1,
+    phase: rnd() * Math.PI * 2,
+  };
+}
+
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1, RMAX = 100;
+// The wake fades by ~0.1% a frame; an 8-bit buffer rounds that to nothing and leaves frozen
+// ghosts, so the feedback buffers are float16 (Chrome 2D colorType).
+const mk = (float) => { const c = document.createElement('canvas'); return [c, c.getContext('2d', float ? { colorType: 'float16' } : undefined)]; };
+const [flowerC, fctx] = mk();      // the crisp flower, transparent ground, device px
+const [glowC, gctx] = mk();        // quarter-res blurred copy (pool)
+let [trailA, taCtx] = mk(true);        // half-res feedback ping-pong (stream)
+let [trailB, tbCtx] = mk(true);
+const FX2 = new Set(String(P.fx2).split(',').map((x) => x.trim()).filter(Boolean));
+const [tr1, tr1Ctx] = mk(true), [tr2, tr2Ctx] = mk(true);   // tracers ping-pong, full res
+let trA = tr1, trACtx = tr1Ctx, trB = tr2, trBCtx = tr2Ctx;
+const FX = { stream: P.fx === 'stream' || P.fx === 'both', pool: P.fx === 'pool' || P.fx === 'both' };
+const GLOW = P.glow * (P.fx === 'both' ? 0.7 : 1);
+const FLOW = P.flow * (P.fx === 'both' ? 0.6 : 1);
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = cv.clientWidth; H = cv.clientHeight;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  flowerC.width = cv.width; flowerC.height = cv.height;
+  for (const c of [tr1, tr2]) { c.width = cv.width; c.height = cv.height; }
+  glowC.width = Math.ceil(cv.width / 4); glowC.height = Math.ceil(cv.height / 4);
+  for (const c of [trailA, trailB]) { c.width = Math.ceil(cv.width / 2); c.height = Math.ceil(cv.height / 2); }
+  RMAX = Math.min(W, H) * 0.5 * P.size;
+}
+window.addEventListener('resize', resize);
+resize();
+
+let layers = [];
+let clock = 0;            // seconds, integrated (pace-scaled)
+let cycleStart = 0;
+const TAU = Math.PI * 2;
+const easeOut = (p) => 1 - Math.pow(1 - p, 3);
+
+// bloom: a layer lives LIFE seconds; one is born every LIFE / layers seconds
+const LIFE = 40;
+function bloomInit() {
+  layers = [];
+  const gap = LIFE / P.layers;
+  // pre-age a full set so the first frame is already a bloom, not an empty screen
+  for (let i = P.layers - 1; i >= 0; i--) { const L = makeLayer(RMAX); L.born = -i * gap; layers.push(L); }
+  layers.nextBirth = gap;
+}
+function bloomStep() {
+  const gap = LIFE / P.layers;
+  while (clock >= layers.nextBirth) { const L = makeLayer(RMAX); L.born = layers.nextBirth; layers.push(L); layers.nextBirth += gap; }
+  for (const L of layers) {
+    const p = (clock - L.born) / LIFE;
+    // grows past the outer radius a little while it fades, so it leaves rather than stops
+    L.r = RMAX * 1.12 * Math.pow(Math.min(Math.max(p, 0), 1), 0.75);
+    L.alpha = p < 0.06 ? p / 0.06 : p > 0.82 ? Math.max(0, (1 - p) / 0.18) : 1;
+  }
+  layers = Object.assign(layers.filter((L) => clock - L.born < LIFE), { nextBirth: layers.nextBirth });
+}
+
+// settle: biggest layer first, each grows out GROW s, staggered STAGGER s; hold, fade, reseed
+const GROW = 6, STAGGER = 3.2, HOLD = 14, FADE = 4;
+function settleInit() {
+  layers = [];
+  for (let i = 0; i < P.layers; i++) {
+    const R = RMAX * (1 - (i / P.layers) * 0.85);
+    const L = makeLayer(R); L.born = cycleStart + i * STAGGER; layers.push(L);
+  }
+}
+function settleStep() {
+  const end = (P.layers - 1) * STAGGER + GROW;
+  const t = clock - cycleStart;
+  if (t > end + HOLD + FADE) { cycleStart = clock; settleInit(); return settleStep(); }
+  const fade = t > end + HOLD ? 1 - (t - end - HOLD) / FADE : 1;
+  for (const L of layers) {
+    const p = Math.min(Math.max((clock - L.born) / GROW, 0), 1);
+    L.r = L.R * easeOut(p);
+    L.alpha = Math.min(1, p * 4) * fade;
+  }
+}
+
+// breathe: a fixed set, each radius pulsing on its own slow period
+function breatheInit() { settleInit(); for (const L of layers) L.born = -999; }
+function breatheStep() {
+  for (const L of layers) {
+    L.r = L.R * (0.86 + 0.14 * Math.sin(clock * 0.25 + L.phase));
+    L.alpha = 1;
+  }
+}
+
+const MODES = { bloom: [bloomInit, bloomStep], settle: [settleInit, settleStep], breathe: [breatheInit, breatheStep] };
+const [init, step] = MODES[P.motion] || MODES.bloom;
+init();
+
+// CSS-style hue rotation matrix on an [r,g,b] 0..255 triple
+function hueRot(c, deg) {
+  if (!deg) return c;
+  const a = deg * Math.PI / 180, co = Math.cos(a), si = Math.sin(a);
+  const m = [
+    0.213 + co * 0.787 - si * 0.213, 0.715 - co * 0.715 - si * 0.715, 0.072 - co * 0.072 + si * 0.928,
+    0.213 - co * 0.213 + si * 0.143, 0.715 + co * 0.285 + si * 0.140, 0.072 - co * 0.072 - si * 0.283,
+    0.213 - co * 0.213 - si * 0.787, 0.715 - co * 0.715 + si * 0.715, 0.072 + co * 0.928 + si * 0.072,
+  ];
+  const cl = (v) => Math.max(0, Math.min(255, Math.round(v)));
+  return [cl(m[0] * c[0] + m[1] * c[1] + m[2] * c[2]), cl(m[3] * c[0] + m[4] * c[1] + m[5] * c[2]), cl(m[6] * c[0] + m[7] * c[1] + m[8] * c[2])];
+}
+const HUE_PERIOD = 60;   // s for a full trip round the colour wheel (mock: fast enough to see)
+// moire stripes: a 1 x 4 px tile, one dark row, repeated
+const STRIPES = (() => {
+  const c = document.createElement('canvas'); c.width = 1; c.height = 4;
+  const x = c.getContext('2d'); x.fillStyle = 'rgba(8,4,14,0.9)'; x.fillRect(0, 0, 1, 1.4);
+  return document.createElement('canvas').getContext('2d').createPattern(c, 'repeat');
+})();
+function drawLayer(ctx, L, cx, cy) {
+  const ink = FX2.has('hue') ? hueRot(L.ink, (clock / HUE_PERIOD) * 360) : L.ink;
+  if (L.r < 1 || L.alpha <= 0.002) return;
+  // capped: at low N the slot is so wide that a full-width shape merges into one hull
+  const h = L.r * Math.min(Math.sin(Math.PI / L.n), 0.3) * L.width;
+  const rot = L.rot + clock * L.spin * P.spin;
+  // dark at the heart, full ink at the tip, so overlapping layers read by their edges
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, L.r);
+  g.addColorStop(0, rgba(mix(ink, BG, 0.75), L.alpha));
+  g.addColorStop(0.55, rgba(mix(ink, BG, 0.3), L.alpha));
+  g.addColorStop(1, rgba(ink, L.alpha));
+  const edge = rgba(mix(ink, [255, 255, 255], 0.45), 0.85 * L.alpha);
+  // Rotational symmetry needs "the copy at the larger angle is on top" EVERYWHERE, but a
+  // painter's order is linear and the circle is not, so a single pass always has one seam
+  // (and near the hub a copy overlaps k±2, k±3, so repainting copy 0 alone does not close
+  // it). Two passes, each clipped to one screen half-plane: each paints every copy in
+  // increasing angle starting 90° before its half, so the seam falls outside the clip.
+  // The halves partition the plane on a device-pixel-aligned line, so no pixel is painted
+  // twice (a fading layer stays uniform) and the clip edge has no antialiased seam.
+  ctx.save();
+  ctx.translate(cx, cy);
+  for (const half of [0, 1]) {           // 0: below the centre line (angles 0..π), 1: above (π..2π)
+    const start = half === 0 ? -Math.PI / 2 : Math.PI / 2;
+    ctx.save();
+    ctx.beginPath();
+    if (half === 0) ctx.rect(-cx - 2, 0, W + 4, H);
+    else ctx.rect(-cx - 2, -H, W + 4, H);
+    ctx.clip();
+    const order = [];
+    for (let k = 0; k < L.n; k++) {
+      const a = rot + (k * Math.PI * 2) / L.n;
+      order.push([(((a - start) % TAU) + TAU) % TAU, a]);
+    }
+    order.sort((p, q) => p[0] - q[0]);
+    for (const [, a] of order) {
+      ctx.save();
+      ctx.rotate(a);
+      shapePath(ctx, L.shape, L.r, h);
+      ctx.fillStyle = g;
+      ctx.fill();
+      if (L.striped && FX2.has('moire')) {
+        // two sets of fine stripes in the copy's own frame: one along its axis, one a few
+        // degrees off and slowly swinging. Their beat is the moire; each copy carries the
+        // same pattern, so the layer keeps its rotational symmetry.
+        const swing = 0.035 + 0.03 * Math.sin(clock * 0.12 + L.phase);
+        for (const ang of [0, swing]) {
+          STRIPES.setTransform(new DOMMatrix().rotate(ang * 180 / Math.PI));
+          ctx.fillStyle = STRIPES;
+          ctx.globalAlpha = 0.55 * L.alpha;
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      }
+      if (P.edge) { ctx.lineWidth = 1; ctx.strokeStyle = edge; ctx.stroke(); }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+// ---------- liquid light ----------
+const WAKE_TAU = 4;      // s: how long light lingers in the wake (e-folding)
+const WAKE_GROW = 0.1;   // 1/s: how fast the wake expands outward from the centre
+const WAKE_SWIRL = 0.03; // rad/s: a slow twist, so the wake curls rather than tunnels
+function stepTrail(dt) {
+  const tw = trailB.width, th = trailB.height;
+  tbCtx.setTransform(1, 0, 0, 1, 0, 0);
+  tbCtx.globalCompositeOperation = 'source-over';
+  tbCtx.clearRect(0, 0, tw, th);
+  tbCtx.globalAlpha = Math.exp(-dt / WAKE_TAU);
+  tbCtx.filter = `blur(${(0.35 * Math.sqrt(dt * 60)).toFixed(2)}px) hue-rotate(${(P.drift * dt).toFixed(3)}deg)`;
+  const s = Math.exp(dt * WAKE_GROW);
+  tbCtx.translate(tw / 2, th / 2); tbCtx.rotate(WAKE_SWIRL * dt); tbCtx.scale(s, s); tbCtx.translate(-tw / 2, -th / 2);
+  tbCtx.drawImage(trailA, 0, 0);
+  tbCtx.setTransform(1, 0, 0, 1, 0, 0);
+  tbCtx.filter = 'none';
+  // feed the flower in. Measured: the blur + zoom spread the light so thin that 0.15/s left the
+  // wake at ~4% of the flower, invisible; 1.5/s fogged it to white; 0.5/s with a lighter blur keeps the streaks.
+  tbCtx.globalCompositeOperation = 'lighter';
+  tbCtx.globalAlpha = Math.min(1, 0.5 * FLOW * dt);
+  tbCtx.drawImage(flowerC, 0, 0, tw, th);
+  tbCtx.globalAlpha = 1;
+  tbCtx.globalCompositeOperation = 'source-over';
+  [trailA, trailB] = [trailB, trailA]; [taCtx, tbCtx] = [tbCtx, taCtx];
+}
+// ---------- extra effects on the flower itself (2D) ----------
+const PULSE_PERIOD = 8;     // s between light rings leaving the centre
+function flowerFx(cx, cy) {
+  fctx.save();
+  fctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  fctx.globalCompositeOperation = 'source-atop';   // only where the flower is
+  if (FX2.has('pulse')) {
+    // a soft bright ring travelling outward through the layers
+    for (const off of [0, 0.5]) {
+      const ph = ((clock / PULSE_PERIOD) + off) % 1;
+      const rr = ph * RMAX * 1.15, wdt = RMAX * 0.16;
+      const a = 0.42 * Math.sin(Math.PI * ph);
+      const g = fctx.createRadialGradient(cx, cy, Math.max(0, rr - wdt), cx, cy, rr + wdt);
+      g.addColorStop(0, 'rgba(255,255,255,0)');
+      g.addColorStop(0.5, `rgba(255,250,240,${a.toFixed(3)})`);
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      fctx.fillStyle = g;
+      fctx.fillRect(0, 0, W, H);
+    }
+  }
+  fctx.restore();
+  if (FX2.has('tracers')) {
+    // ghosts left along each ring's spin: keep the brighter of (fading previous, current)
+    const w = flowerC.width, h = flowerC.height;
+    trBCtx.setTransform(1, 0, 0, 1, 0, 0);
+    trBCtx.globalCompositeOperation = 'source-over';
+    trBCtx.clearRect(0, 0, w, h);
+    trBCtx.globalAlpha = Math.exp(-lastDt / 1.1);
+    trBCtx.drawImage(trA, 0, 0);
+    trBCtx.globalAlpha = 1;
+    trBCtx.globalCompositeOperation = 'lighten';
+    trBCtx.drawImage(flowerC, 0, 0);
+    trBCtx.globalCompositeOperation = 'source-over';
+    [trA, trB] = [trB, trA]; [trACtx, trBCtx] = [trBCtx, trACtx];
+  }
+}
+let lastDt = 1 / 60;
+
+function composite(dt) {
+  const w = cv.width, h = cv.height;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = pal.bg;
+  ctx.fillRect(0, 0, w, h);
+  if (FX.stream) {
+    stepTrail(dt);
+    ctx.globalCompositeOperation = 'screen';
+    ctx.drawImage(trailA, 0, 0, w, h);
+  }
+  if (FX.pool) {
+    gctx.setTransform(1, 0, 0, 1, 0, 0);
+    gctx.clearRect(0, 0, glowC.width, glowC.height);
+    gctx.filter = `blur(${Math.max(2, glowC.width / 90).toFixed(1)}px)`;
+    gctx.drawImage(flowerC, 0, 0, glowC.width, glowC.height);
+    gctx.filter = 'none';
+    ctx.globalCompositeOperation = 'screen';   // screen, not lighter: lights without blowing out to white
+    ctx.globalAlpha = Math.min(1, GLOW);
+    ctx.drawImage(glowC, 0, 0, w, h);   // halo behind: bleeds into the ground and the gaps
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+  ctx.drawImage(FX2.has('tracers') ? trA : flowerC, 0, 0);
+  if (FX.stream) {
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = 0.2;
+    ctx.drawImage(trailA, 0, 0, w, h);   // the wake also flows across the shapes, not only behind them
+  }
+  if (FX.pool) {
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = Math.min(1, 0.3 * GLOW);
+    ctx.drawImage(glowC, 0, 0, w, h);   // and over: light spills across the shapes themselves
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+}
+
+// ---------- GPU post: warp, fringe, sheen ----------
+const GL = ['warp', 'fringe', 'sheen'].some((k) => FX2.has(k));
+let gl, glProg, glTex, glU;
+if (GL) {
+  document.body.classList.add('gl');
+  const glcv = document.getElementById('gl');
+  gl = glcv.getContext('webgl2', { alpha: false, antialias: false });
+  const vs = `#version 300 es
+  in vec2 p; out vec2 uv;
+  void main() { uv = p * 0.5 + 0.5; uv.y = 1.0 - uv.y; gl_Position = vec4(p, 0.0, 1.0); }`;
+  const fs = `#version 300 es
+  precision highp float;
+  in vec2 uv; out vec4 o;
+  uniform sampler2D img; uniform float t, asp, warp, fringe, sheen; uniform vec3 bg;
+  void main() {
+    vec2 q = uv;
+    if (warp > 0.0) {
+      // slow, layered sines: water/heat-haze wobble, never a ripple you can count
+      vec2 c = (q - 0.5) * vec2(asp, 1.0);
+      float a = sin(c.y * 7.0 + t * 0.31 + sin(c.x * 5.0 - t * 0.23) * 1.3);
+      float b = sin(c.x * 6.0 - t * 0.27 + sin(c.y * 4.0 + t * 0.19) * 1.4);
+      q += warp * 0.009 * vec2(a, b);
+    }
+    vec3 col;
+    if (fringe > 0.0) {
+      vec2 d = (q - 0.5) * fringe * 0.014;
+      col = vec3(texture(img, q - d).r, texture(img, q).g, texture(img, q + d).b);
+    } else col = texture(img, q).rgb;
+    if (sheen > 0.0) {
+      // thin-film colours over the shapes only: a slowly drifting 'thickness' field
+      vec2 c = (q - 0.5) * vec2(asp, 1.0);
+      float th = 0.5 + 0.5 * sin(c.x * 3.1 + t * 0.11) * sin(c.y * 2.7 - t * 0.09)
+               + 0.35 * sin(length(c) * 9.0 - t * 0.17);
+      vec3 film = 0.5 + 0.5 * cos(6.2832 * (th * 1.6 + vec3(0.0, 0.33, 0.67)));
+      float m = smoothstep(0.03, 0.18, length(col - bg));
+      col = mix(col, 1.0 - (1.0 - col) * (1.0 - film * 0.55), sheen * m);
+    }
+    o = vec4(col, 1.0);
+  }`;
+  const sh = (type, src) => { const x = gl.createShader(type); gl.shaderSource(x, src); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
+  glProg = gl.createProgram();
+  gl.attachShader(glProg, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(glProg, sh(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(glProg); gl.useProgram(glProg);
+  const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(glProg, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  glTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, glTex);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  glU = Object.fromEntries(['t', 'asp', 'warp', 'fringe', 'sheen', 'bg'].map((n) => [n, gl.getUniformLocation(glProg, n)]));
+}
+function glPost() {
+  const glcv = gl.canvas;
+  if (glcv.width !== cv.width || glcv.height !== cv.height) { glcv.width = cv.width; glcv.height = cv.height; }
+  gl.viewport(0, 0, glcv.width, glcv.height);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+  gl.uniform1f(glU.t, clock); gl.uniform1f(glU.asp, W / H);
+  gl.uniform1f(glU.warp, FX2.has('warp') ? 1 : 0);
+  gl.uniform1f(glU.fringe, FX2.has('fringe') ? 1 : 0);
+  gl.uniform1f(glU.sheen, FX2.has('sheen') ? P.sheen : 0);
+  gl.uniform3f(glU.bg, BG[0] / 255, BG[1] / 255, BG[2] / 255);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+
+let last = performance.now(), frames = 0, fpsT = 0;
+const fpsEl = document.getElementById('fps');
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  clock += dt * P.pace;
+  lastDt = dt;
+  step();
+  fctx.setTransform(1, 0, 0, 1, 0, 0);
+  fctx.clearRect(0, 0, flowerC.width, flowerC.height);
+  fctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  fctx.globalAlpha = 1;
+  // big (behind) to small (front)
+  // Paint order by a key that never changes while a layer lives: Bloom by birth (older is
+  // bigger), Settle/Breathe by target radius. Sorting by the CURRENT radius swaps whole
+  // layers front/back in one frame when Breathe's pulsing radii cross.
+  const order = P.motion === 'bloom' || !MODES[P.motion]
+    ? [...layers].sort((a, b) => a.born - b.born)
+    : [...layers].sort((a, b) => b.R - a.R);
+  // Centre on a device-pixel boundary so the two half-plane clips meet without an
+  // antialiased seam.
+  const cx = Math.round((W / 2) * DPR) / DPR, cy = Math.round((H / 2) * DPR) / DPR;
+  for (const L of order) drawLayer(fctx, L, cx, cy);
+  flowerFx(cx, cy);
+  composite(dt);
+  if (GL) glPost();
+  frames++; fpsT += dt;
+  if (fpsT > 1) { fpsEl.textContent = `${Math.round(frames / fpsT)} fps · ${layers.length} layers · H hides panel`; frames = 0; fpsT = 0; }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------- panel ----------
+const panel = document.getElementById('panel');
+const fields = [
+  ['fx', ['none', 'stream', 'pool', 'both']],
+  ['motion', ['bloom', 'settle', 'breathe']],
+  ['shapes', ['all', ...SHAPES]],
+  ['palette', Object.keys(PALETTES)],
+  ['layers', 'number'], ['width', 'number'], ['spin', 'number'], ['pace', 'number'], ['size', 'number'], ['edge', [ '1', '0' ]], ['seed', 'number'], ['glow', 'number'], ['flow', 'number'], ['drift', 'number'], ['fx2', 'text'], ['sheen', 'number'],
+];
+for (const [k, opts] of fields) {
+  const lab = document.createElement('label'); lab.textContent = k; panel.appendChild(lab);
+  let el;
+  if (Array.isArray(opts)) {
+    el = document.createElement('select');
+    for (const o of opts) { const op = document.createElement('option'); op.value = op.textContent = o; el.appendChild(op); }
+  } else if (opts === 'text') { el = document.createElement('input'); el.type = 'text'; el.style.width = '150px'; }
+  else { el = document.createElement('input'); el.type = 'number'; el.step = k === 'seed' || k === 'layers' ? '1' : '0.1'; el.style.width = '70px'; }
+  el.value = String(P[k]);
+  el.setAttribute('aria-label', k);
+  el.addEventListener('change', () => { q.set(k, el.value); location.search = q.toString(); });
+  panel.appendChild(el);
+}
+const hint = document.createElement('div'); hint.className = 'hint'; hint.textContent = 'Changes rewrite the URL and restart. H hides this.'; panel.appendChild(hint);
+window.addEventListener('keydown', (e) => { if (e.key === 'h' || e.key === 'H') panel.classList.toggle('hidden'); });
+if (q.get('panel') === '0') panel.classList.add('hidden');
+</script>
+</body>
+</html>

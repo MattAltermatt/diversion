@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rosette — the chosen effects, each alone</title>
+<style>
+  html, body { margin: 0; background: #000; font: 14px/1.3 system-ui, sans-serif; color: #e8e6f0; }
+  /* two big panes a row, page scrolls; ?cols=1 for one full-width pane each */
+  .grid { display: grid; grid-template-columns: repeat(var(--cols, 2), 1fr); grid-auto-rows: 85vh; gap: 4px; }
+  .cell { position: relative; }
+  iframe { border: 0; width: 100%; height: 100%; display: block; }
+  .tag { position: absolute; top: 10px; left: 12px; font-size: 18px; background: rgba(8,16,18,0.82); padding: 4px 8px; border-radius: 6px; pointer-events: none; }
+  .tag b { color: #ffd27a; }
+</style>
+</head>
+<body>
+<div class="grid" id="grid"></div>
+<script>
+const P = '2026-12-05-rosette-liquid-light.html?panel=0&seed=7';
+const cells = [
+  ['2', 'tracers', '&fx2=tracers'],
+  ['4', 'colour fringing', '&fx2=fringe'],
+  ['6', 'oil-slick sheen, a third', '&fx2=sheen&sheen=0.33'],
+  ['7', 'moiré, one layer in three', '&fx2=moire'],
+  ['A+B', 'stream + pool', '&fx=both'],
+];
+const grid = document.getElementById('grid');
+const cols = new URLSearchParams(location.search).get('cols');
+if (cols) grid.style.setProperty('--cols', cols);
+for (const [n, label, q] of cells) {
+  const d = document.createElement('div'); d.className = 'cell';
+  d.innerHTML = `<iframe src="${P}${q}"></iframe><div class="tag"><b>${n}</b> · ${label}</div>`;
+  grid.appendChild(d);
+}
+</script>
+</body>
+</html>

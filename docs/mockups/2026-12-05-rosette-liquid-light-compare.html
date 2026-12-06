@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rosette — liquid light, four ways</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; font: 14px/1.3 system-ui, sans-serif; color: #e8e6f0; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 2px; height: 100vh; }
+  .cell { position: relative; }
+  iframe { border: 0; width: 100%; height: 100%; display: block; }
+  .tag { position: absolute; top: 8px; left: 10px; background: rgba(8,16,18,0.82); padding: 4px 8px; border-radius: 6px; pointer-events: none; }
+  .tag b { color: #ffd27a; }
+</style>
+</head>
+<body>
+<div class="grid">
+  <div class="cell"><iframe src="2026-12-05-rosette-liquid-light.html?fx=none&panel=0&seed=7"></iframe><div class="tag"><b>Today</b> · no effect</div></div>
+  <div class="cell"><iframe src="2026-12-05-rosette-liquid-light.html?fx=stream&panel=0&seed=7"></iframe><div class="tag"><b>A</b> · streams outward</div></div>
+  <div class="cell"><iframe src="2026-12-05-rosette-liquid-light.html?fx=pool&panel=0&seed=7"></iframe><div class="tag"><b>B</b> · pools in place</div></div>
+  <div class="cell"><iframe src="2026-12-05-rosette-liquid-light.html?fx=both&panel=0&seed=7"></iframe><div class="tag"><b>C</b> · both</div></div>
+</div>
+</body>
+</html>

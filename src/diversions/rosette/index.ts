@@ -2,20 +2,85 @@ import { defineDiversion, type Size } from '../../framework/types'
 import { rosetteSchema, enabledShapes, type RosetteConfig } from './schema'
 import { formPresets, palettePresets } from './presets'
 import { initWorld, paintOrder, setRMax, staticLayout, stepWorld, type World } from './layers'
-import { drawLayer, hexToRgb } from './draw'
+import { drawLayer, drawMoireMask, hexToRgb, isDrawn, isMoireLayer, maskBase, MOIRE_SLOTS } from './draw'
 import type { Look, MotionCfg } from './types'
 import { meta } from './meta'
+import { disposeFx, initFx, renderFx, resizeFx, type FxGL, type FxUniforms, type MoireIn, type Strengths } from './gl'
+import { initWeather, stepWeather, strengths, type Weather, type WeatherCfg } from './weather'
 
 export interface RosetteState {
   cfg: RosetteConfig
-  size: Size
+  /** The canvas in CSS px (the host hands a webgl piece device px; the world works in CSS px). */
+  cssSize: Size
+  /** Device px per CSS px, as the host sized the backing store. */
+  dpr: number
   world: World
   look: Look
   /** `motionCfg(cfg)`, rebuilt only when the config changes (update swaps it). */
   m: MotionCfg
   /** Showing the reduced-motion static flower. Cleared by the first dt > 0 frame (▶). */
   reduce: boolean
+  /** Kept so teardown (which gets no context) can free GL resources. */
+  gl: WebGL2RenderingContext
+  fx: FxGL
+  /** The transparent offscreen canvas the flower is painted into, at device px. */
+  flower: HTMLCanvasElement | OffscreenCanvas
+  fctx: CanvasRenderingContext2D
+  /** The moiré index mask (same size as the flower), made on first use. */
+  mask: HTMLCanvasElement | OffscreenCanvas | null
+  mctx: CanvasRenderingContext2D | null
+  /** Reused every frame: the slot table and the record handed to `renderFx`. */
+  moire: MoireIn & { slots: Float32Array }
+  st: Strengths
+  /** The effects weather. Kept across every live and structural edit; only setup makes one. */
+  weather: Weather
+  /** `weatherCfgOf(cfg, fx.float)`, rebuilt on every update. */
+  wcfg: WeatherCfg
+  u: FxUniforms
+  /** Effect clock in seconds of piece time (integrated, never `t`). */
+  clock: number
 }
+
+const dprOf = () => Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2)
+
+/** jsdom has no OffscreenCanvas, so the fallback is what the suite exercises. Prefer the
+ *  OffscreenCanvas: it is never read back, only uploaded. */
+function offscreen(w: number, h: number): HTMLCanvasElement | OffscreenCanvas {
+  if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h)
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  return c
+}
+
+const ctx2d = (c: HTMLCanvasElement | OffscreenCanvas): CanvasRenderingContext2D =>
+  c.getContext('2d') as unknown as CanvasRenderingContext2D
+
+const cssOf = (size: Size, dpr: number): Size => ({ width: size.width / dpr, height: size.height / dpr })
+
+const zeroStrengths = (): Strengths => ({ tracers: 0, fringe: 0, sheen: 0, moire: 0, stream: 0, glow: 0 })
+
+/** The weather's view of the config. Without float buffers tracers and stream cannot run, so
+ *  their caps are 0 and the weather never schedules them. */
+export function weatherCfgOf(cfg: RosetteConfig, float: boolean): WeatherCfg {
+  return {
+    mode: cfg.effects,
+    caps: {
+      tracers: float ? cfg.tracers : 0, fringe: cfg.fringe, sheen: cfg.sheen, moire: cfg.moire,
+      stream: float ? cfg.stream : 0, glow: cfg.glow,
+    },
+    pace: cfg.weatherPace,
+    most: cfg.mostAtOnce,
+  }
+}
+
+/** Test seam: route the flower's 2D calls through a recording context. */
+export function __setFctx(state: RosetteState, ctx: CanvasRenderingContext2D): void {
+  state.fctx = ctx
+}
+
+// The effect clock wraps where every periodic term in the shaders completes whole cycles.
+const WRAP = 2 * Math.PI * 1000
 
 function lookOf(cfg: RosetteConfig): Look {
   return { inks: cfg.palette.map(hexToRgb), bg: hexToRgb(cfg.background), outline: cfg.outline, width: cfg.width }
@@ -47,10 +112,11 @@ function buildWorld(cfg: RosetteConfig, size: Size, reduce: boolean): World {
     : initWorld(cfg.motion, motionCfg(cfg), RMAX, cfg.seed)
 }
 
-/** The keys a live edit cannot apply to layers already alive. */
+/** The keys a live edit cannot apply to layers already alive: the world is rebuilt in place, the
+ *  GL resources are kept. */
 const STRUCTURAL = ['motion', 'seed', 'shapes', 'minCopies', 'maxCopies'] as const
 
-const rosette = defineDiversion<typeof rosetteSchema, RosetteState, '2d'>({
+const rosette = defineDiversion<typeof rosetteSchema, RosetteState, 'webgl'>({
   ...meta,
   schema: rosetteSchema,
   presets: [
@@ -58,35 +124,100 @@ const rosette = defineDiversion<typeof rosetteSchema, RosetteState, '2d'>({
     { label: 'Form', options: formPresets },
   ],
 
-  setup(_ctx, cfg, size) {
+  setup(gl, cfg, size) {
     const reduce = prefersReducedMotion()
-    return { cfg, size, world: buildWorld(cfg, size, reduce), look: lookOf(cfg), m: motionCfg(cfg), reduce }
+    const dpr = dprOf()
+    const cssSize = cssOf(size, dpr)
+    const flower = offscreen(size.width, size.height)
+    const fx = initFx(gl, size.width, size.height)
+    const look = lookOf(cfg)
+    const state: RosetteState = {
+      cfg, cssSize, dpr, world: buildWorld(cfg, cssSize, reduce), look, m: motionCfg(cfg), reduce,
+      gl, fx, flower, fctx: ctx2d(flower), mask: null, mctx: null,
+      moire: { mask: flower as TexImageSource, slots: new Float32Array(MOIRE_SLOTS * 8), count: 0, cx: 0, cy: 0, dpr },
+      st: zeroStrengths(),
+      weather: initWeather(cfg.seed), wcfg: weatherCfgOf(cfg, fx.float),
+      u: { s: 0, phase: 0, bg: [look.bg[0] / 255, look.bg[1] / 255, look.bg[2] / 255] }, clock: 0,
+    }
+    if (import.meta.env.DEV && typeof window !== 'undefined') {
+      ;(window as unknown as { __rosetteFx?: RosetteState }).__rosetteFx = state
+    }
+    return state
   },
 
-  frame(state, ctx, _t, dt) {
-    const { cfg, size } = state
+  frame(state, gl, _t, dt) {
+    const { cfg, cssSize, dpr, fctx, flower } = state
+    const s = (dt / 1000) * cfg.tempo
     if (dt > 0) {
       if (state.reduce) {
         // ▶ under reduced motion: the viewer opted in, so start the chosen motion.
         state.reduce = false
-        state.world = buildWorld(cfg, size, false)
+        state.world = buildWorld(cfg, cssSize, false)
       } else {
-        stepWorld(state.world, (dt / 1000) * cfg.tempo, state.m)
+        stepWorld(state.world, s, state.m)
       }
     }
+    stepWeather(state.weather, s, state.wcfg)
+    // Reduced motion shows the plain still flower; ▶ (the first dt > 0 frame) brings effects in.
+    if (state.reduce) Object.assign(state.st, zeroStrengths())
+    else strengths(state.weather, state.wcfg, state.st)
+    state.clock = (state.clock + s) % WRAP
 
-    ctx.globalAlpha = 1
-    ctx.fillStyle = cfg.background
-    ctx.fillRect(0, 0, size.width, size.height)
+    // The flower canvas is transparent: the background is the composite's, so effects can sit
+    // between the two.
+    fctx.setTransform(1, 0, 0, 1, 0, 0)
+    fctx.clearRect(0, 0, flower.width, flower.height)
+    fctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    fctx.globalAlpha = 1
+    // Centre on a device-pixel boundary: the two half-plane clips then meet without an
+    // antialiased seam row.
+    const cx = Math.round((cssSize.width / 2) * dpr) / dpr
+    const cy = Math.round((cssSize.height / 2) * dpr) / dpr
+    const strength = state.st.moire
+    const mo = state.moire
+    mo.count = 0
+    let mctx: CanvasRenderingContext2D | null = null
+    if (strength <= 0 && state.mask) {
+      // Off holds no memory (see gl.ts `drop`).
+      state.mask.width = state.mask.height = 0
+      state.mask = state.mctx = null
+    }
+    if (strength > 0) {
+      if (!state.mask) {
+        state.mask = offscreen(flower.width, flower.height)
+        state.mctx = ctx2d(state.mask)
+      }
+      mctx = state.mctx!
+      mctx.setTransform(1, 0, 0, 1, 0, 0)
+      mctx.clearRect(0, 0, state.mask.width, state.mask.height)
+      mctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      mo.mask = state.mask as TexImageSource
+      mo.cx = cx
+      mo.cy = cy
+      mo.dpr = dpr
+    }
+    for (const L of paintOrder(state.world)) {
+      drawLayer(fctx, L, cx, cy, state.look, cssSize.width, cssSize.height)
+      if (!mctx) continue
+      let slot = -1
+      if (isMoireLayer(L) && isDrawn(L) && mo.count < MOIRE_SLOTS) {
+        slot = mo.count++
+        // The second stripe set swings a few degrees and back, slowly, each layer on its own phase.
+        const o = slot * 8
+        mo.slots[o] = maskBase(L, 0)
+        mo.slots[o + 1] = maskBase(L, 1)
+        mo.slots[o + 2] = (2 * Math.PI) / L.n
+        mo.slots[o + 3] = 0.035 + 0.03 * Math.sin(0.12 * state.clock + L.phase)
+        mo.slots[o + 4] = 0.55 * 0.9 * strength * L.alpha
+      }
+      // A cutter has nothing to cut until the first moiré layer has painted.
+      if (slot >= 0 || mo.count > 0) drawMoireMask(mctx, L, cx, cy, state.look, cssSize.width, cssSize.height, slot)
+    }
+    fctx.globalAlpha = 1
 
-    // Centre on a device-pixel boundary, measured from the context's real transform: the two
-    // half-plane clips then meet without an antialiased seam row. canvas.width / size.width
-    // drifts off the true scale through the host's two floors.
-    const k = typeof ctx.getTransform === 'function' ? ctx.getTransform().a || 1 : 1
-    const cx = Math.round((size.width / 2) * k) / k
-    const cy = Math.round((size.height / 2) * k) / k
-    for (const L of paintOrder(state.world)) drawLayer(ctx, L, cx, cy, state.look, size.width, size.height)
-    ctx.globalAlpha = 1
+    state.u.s = s
+    state.u.phase = state.clock
+    renderFx(gl, state.fx, flower as TexImageSource, state.st, state.u, mo.count > 0 ? mo : null)
   },
 
   update(state, cfg, size) {
@@ -94,29 +225,52 @@ const rosette = defineDiversion<typeof rosetteSchema, RosetteState, '2d'>({
     const structural = STRUCTURAL.some((key) => JSON.stringify(prev[key]) !== JSON.stringify(cfg[key]))
     // Bloom re-reads its layer count every step; a fixed set (or the static flower) cannot.
     const rebuild = structural || (prev.layers !== cfg.layers && (cfg.motion !== 'Bloom' || state.reduce))
-    const settleEdit = rebuild && !state.reduce && prev.motion === 'Settle' && cfg.motion === 'Settle'
-    if (rebuild && !settleEdit) return false
+    const cssSize = cssOf(size, state.dpr)
     state.cfg = cfg
-    state.size = size
+    state.cssSize = cssSize
     state.look = lookOf(cfg)
+    state.u.bg = [state.look.bg[0] / 255, state.look.bg[1] / 255, state.look.bg[2] / 255]
     state.m = motionCfg(cfg)
-    if (settleEdit) {
+    state.wcfg = weatherCfgOf(cfg, state.fx.float)
+    if (!rebuild) {
+      setRMax(state.world, rmaxOf(cfg, cssSize))
+      return true
+    }
+    if (!state.reduce && prev.motion === 'Settle' && cfg.motion === 'Settle') {
       // A rebuilt Settle set starts bare and takes ~30 s to regrow, so every toggle or Layers tick
       // would strip the Config preview under the cursor. Show the edited set whole instead and carry
       // on from Hold. (Bloom rebuilds pre-aged and Breathe rebuilds whole, so neither needs this.)
-      const world = staticLayout(initWorld('Settle', state.m, rmaxOf(cfg, size), cfg.seed))
+      const world = staticLayout(initWorld('Settle', state.m, rmaxOf(cfg, cssSize), cfg.seed))
       world.stage = 'hold'
       world.stageT = 0
       state.world = world
       return true
     }
-    setRMax(state.world, rmaxOf(cfg, size))
+    // Rebuilt in place: the GL resources (and the effects with them) carry on.
+    state.world = buildWorld(cfg, cssSize, state.reduce)
     return true
   },
 
-  resize(state, size) {
-    state.size = size
-    setRMax(state.world, rmaxOf(state.cfg, size))
+  resize(state, size, gl) {
+    state.dpr = dprOf()
+    state.cssSize = cssOf(size, state.dpr)
+    setRMax(state.world, rmaxOf(state.cfg, state.cssSize))
+    state.flower.width = size.width
+    state.flower.height = size.height
+    state.fctx = ctx2d(state.flower)
+    if (state.mask) {
+      state.mask.width = size.width
+      state.mask.height = size.height
+      state.mctx = ctx2d(state.mask)
+    }
+    resizeFx(gl, state.fx, size.width, size.height)
+  },
+
+  teardown(state) {
+    disposeFx(state.gl, state.fx)
+    state.flower.width = 0
+    state.flower.height = 0
+    if (state.mask) state.mask.width = state.mask.height = 0
   },
 })
 

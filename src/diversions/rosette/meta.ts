@@ -7,5 +7,5 @@ export const meta = {
   title: 'Rosette',
   description:
     'Layers of petals, hearts and flames grow out of the centre, each ring repeating one shape around the circle, the big ones behind the small.',
-  kind: '2d',
+  kind: 'webgl',
 } as const satisfies DiversionMeta

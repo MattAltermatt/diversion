@@ -162,6 +162,10 @@ export function makeGLContext(): MockGLContext {
     TEXTURE4: 0x84c4,
     BLEND: 0x0be2,
     ONE: 1,
+    RGBA16F: 0x881a,
+    UNPACK_PREMULTIPLY_ALPHA_WEBGL: 0x9241,
+    FRAMEBUFFER_COMPLETE: 0x8cd5,
+    checkFramebufferStatus: (..._a: unknown[]) => 0x8cd5,
     getExtension: (..._a: unknown[]) => ({ __mock: 'ext' }),
     createTexture: (..._a: unknown[]) => {
       calls.push('createTexture')
@@ -207,6 +211,7 @@ export function makeGLContext(): MockGLContext {
     getProgramParameter: () => true,
     getProgramInfoLog: () => '',
     deleteProgram: rec('deleteProgram'),
+    isProgram: (..._a: unknown[]) => true,
     useProgram: rec('useProgram'),
     createVertexArray: (..._a: unknown[]) => {
       calls.push('createVertexArray')

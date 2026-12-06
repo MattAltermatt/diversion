@@ -104,6 +104,45 @@ export const rosetteSchema = z.object({
             showWhen: { field: 'motion', equals: 'Settle' },
             help: 'Seconds the flower takes to fade before a new one starts.' }),
 
+  // ─── Effects ──────────────────────────────────────────────────────────────
+  effects: z.enum(['Off', 'Weather', 'Fixed']).default('Weather')
+    .meta({ section: 'Effects', ui: 'segmented', label: 'Effects', options: ['Off', 'Weather', 'Fixed'],
+            help: 'Weather slowly fades the effects below in and out on their own, a few at a time. '
+                + 'Fixed holds every effect at its strength all the time. Off is the plain flower.' }),
+  tracers: bounded(0, 1, 1)
+    .meta({ section: 'Effects', ui: 'slider', min: 0, max: 1, step: 0.05, label: 'Tracers',
+            help: 'Fading ghosts of each ring trail along its spin. 0 means it never appears. '
+                + 'In Weather mode this is the most it reaches; pick Fixed to see it now.' }),
+  fringe: bounded(0, 1, 1)
+    .meta({ section: 'Effects', ui: 'slider', min: 0, max: 1, step: 0.05, label: 'Color fringe',
+            help: 'A thin red and blue split at the edges, wider toward the outside. 0 means it never appears. '
+                + 'In Weather mode this is the most it reaches; pick Fixed to see it now.' }),
+  sheen: bounded(0, 1, 1)
+    .meta({ section: 'Effects', ui: 'slider', min: 0, max: 1, step: 0.05, label: 'Oil-slick sheen',
+            help: 'A faint rainbow film drifts over the shapes, like oil on water. 0 means it never appears. '
+                + 'In Weather mode this is the most it reaches; pick Fixed to see it now.' }),
+  moire: bounded(0, 1, 1)
+    .meta({ section: 'Effects', ui: 'slider', min: 0, max: 1, step: 0.05, label: 'Moiré',
+            help: 'Interference bands sweep through some of the rings. 0 means it never appears. '
+                + 'In Weather mode this is the most it reaches; pick Fixed to see it now.' }),
+  stream: bounded(0, 1, 1)
+    .meta({ section: 'Effects', ui: 'slider', min: 0, max: 1, step: 0.05, label: 'Light stream',
+            help: 'Light peels off the flower and flows outward in curling, colour-shifting wakes. 0 means it never appears. '
+                + 'In Weather mode this is the most it reaches; pick Fixed to see it now.' }),
+  glow: bounded(0, 1, 1)
+    .meta({ section: 'Effects', ui: 'slider', min: 0, max: 1, step: 0.05, label: 'Glow',
+            help: 'A soft halo bleeds into the gaps and lifts the colours. 0 means it never appears. '
+                + 'In Weather mode this is the most it reaches; pick Fixed to see it now.' }),
+  weatherPace: bounded(0.25, 3, 1)
+    .meta({ section: 'Effects', ui: 'slider', min: 0.25, max: 3, step: 0.05, label: 'Weather pace',
+            showWhen: { field: 'effects', equals: 'Weather' },
+            help: 'How quickly effects come and go. Higher changes faster; lower lets each one '
+                + 'linger.' }),
+  mostAtOnce: z.number().int().min(1).max(6).default(3)
+    .meta({ section: 'Effects', ui: 'slider', min: 1, max: 6, step: 1, label: 'Most at once',
+            showWhen: { field: 'effects', equals: 'Weather' },
+            help: 'The most effects the weather shows together. Lower keeps the flower clearer.' }),
+
   // ─── Color ────────────────────────────────────────────────────────────────
   palette: z.array(hex6).min(2).max(12).default(DEFAULT_PALETTE)
     .meta({ section: 'Color', ui: 'colorList', min: 2, max: 12, label: 'Palette',

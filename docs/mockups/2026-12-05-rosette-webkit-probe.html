@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>probe</title>
+<style>
+  body { background: #0a0710; color: #f2e6d8; font: 15px/1.4 -apple-system, sans-serif; padding: 24px; }
+  td { padding: 4px 14px; border-bottom: 1px solid #333; }
+  .y { color: #7fe08a; } .n { color: #ff7a7a; }
+</style>
+</head>
+<body>
+<h2>Rosette effects: WebKit feature probe</h2>
+<p>Each row is a feature design C (Rosette as a WebGL piece) leans on.</p>
+<table id="t"></table>
+<script>
+const rows = []
+const add = (name, ok, note = '') => rows.push([name, ok, note])
+try {
+  const cv = document.createElement('canvas')
+  cv.width = cv.height = 64
+  const gl = cv.getContext('webgl2')
+  add('WebGL2 context', !!gl)
+  if (gl) {
+    const ext = gl.getExtension('EXT_color_buffer_float')
+    add('EXT_color_buffer_float', !!ext)
+    const tex = gl.createTexture()
+    gl.bindTexture(gl.TEXTURE_2D, tex)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 64, 64, 0, gl.RGBA, gl.HALF_FLOAT, null)
+    const fb = gl.createFramebuffer()
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
+    const st = gl.checkFramebufferStatus(gl.FRAMEBUFFER)
+    add('RGBA16F FBO complete', st === gl.FRAMEBUFFER_COMPLETE, '0x' + st.toString(16))
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    add('OES_texture_float_linear', !!gl.getExtension('OES_texture_float_linear'))
+    add('EXT_disjoint_timer_query_webgl2', !!gl.getExtension('EXT_disjoint_timer_query_webgl2'))
+    // texImage2D from an OffscreenCanvas
+    if (typeof OffscreenCanvas === 'function') {
+      const oc = new OffscreenCanvas(32, 32)
+      const c2 = oc.getContext('2d')
+      add('OffscreenCanvas 2D', !!c2)
+      if (c2) {
+        c2.fillStyle = '#f00'; c2.fillRect(0, 0, 32, 32)
+        const t2 = gl.createTexture()
+        gl.bindTexture(gl.TEXTURE_2D, t2)
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
+        let err = 0
+        try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, oc); err = gl.getError() } catch (e) { err = String(e) }
+        add('texImage2D(OffscreenCanvas)', err === 0, String(err))
+      }
+    } else add('OffscreenCanvas', false)
+  }
+  let f16 = null
+  try {
+    const c = document.createElement('canvas').getContext('2d', { colorType: 'float16' })
+    f16 = c && c.getContextAttributes ? c.getContextAttributes().colorType : 'no getContextAttributes'
+  } catch (e) { f16 = 'throws' }
+  add('2D colorType float16', f16 === 'float16', String(f16))
+} catch (e) { add('probe threw', false, String(e)) }
+document.getElementById('t').innerHTML = rows.map(([n, ok, note]) =>
+  `<tr><td class="${ok ? 'y' : 'n'}">${ok ? 'yes' : 'NO'}</td><td>${n}<br><small>${note}</small></td></tr>`).join('')
+document.title = 'PROBE ' + rows.map(([n, ok, note]) => `${n}=${ok ? 1 : 0}${note ? '(' + note + ')' : ''}`).join('; ')
+</script>
+</body>
+</html>
