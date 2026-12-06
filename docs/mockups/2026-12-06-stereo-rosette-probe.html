@@ -1,0 +1,241 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Stereo Rosette probe (#424)</title>
+<style>
+html,body{margin:0;background:#0a0710;color:#d8d3e0;font:13px system-ui,sans-serif;height:100%;overflow:hidden}
+#c{display:block;width:100vw;height:100vh}
+#c.px{image-rendering:pixelated}
+#hud{position:fixed;left:12px;bottom:10px;line-height:1.55;background:rgba(8,16,18,.78);padding:7px 11px;border-radius:7px;max-width:560px}
+#hud b{color:#f2a7c3}
+#hud.hide{display:none}
+</style></head>
+<body><canvas id="c"></canvas><div id="hud"></div>
+<script type="module">
+// Needs the dev server (npm run dev): it imports Rosette's real modules from src/.
+import { initWorld, stepWorld, paintOrder, setRMax } from '/src/diversions/rosette/layers.ts'
+import { drawLayer, hexToRgb } from '/src/diversions/rosette/draw.ts'
+import { emitShape, halfWidth } from '/src/diversions/rosette/shapes.ts'
+import { rosetteSchema, DEFAULT_PALETTE, DEFAULT_BACKGROUND } from '/src/diversions/rosette/schema.ts'
+import { motionCfg } from '/src/diversions/rosette/index.ts'
+// Stereo Rosette probe (#424). Two ways to see a Rosette in depth:
+//   mode=pair  side-by-side stereo pair (cross-eyed by default, view=wall for parallel)
+//   mode=eye   animated autostereogram ("Magic Eye"), one image, pattern repeats
+// Depth: newest layer in front (small, at the hub), sinking back as it grows and fades.
+const P = new URLSearchParams(location.search)
+const num = (k, d) => (P.has(k) ? +P.get(k) : d)
+const oneOf = (v, opts, d) => (opts.includes(v) ? v : d)
+let mode = oneOf(P.get('mode'), ['pair', 'eye'], 'pair')
+let view = oneOf(P.get('view'), ['cross', 'wall'], 'cross')         // cross | wall
+let pat = oneOf(P.get('pat'), ['ink', 'dots', 'fresh'], 'ink')             // eye: ink | dots | fresh
+let depthMode = oneOf(P.get('depth'), ['age', 'radius', 'both'], 'age')     // age | radius | both
+const pop = num('pop', 18)                   // pair: max disparity, css px
+const panel = num('panel', 0)                // pair: panel size css px (0 = fit)
+const speed = num('speed', 1)
+const res = num('res', 1)                    // eye: internal downscale
+const period = num('period', 120)            // eye: pattern repeat, css px
+const deep = num('deep', 0.22)               // eye: depth range as a fraction of the repeat
+const sub = num('sub', 1) !== 0              // eye: fractional (sliding) repeat vs whole pixels
+const seed = num('seed', 1 + Math.floor(Math.random() * 1e6))
+
+const PALETTE = DEFAULT_PALETTE
+const BG = DEFAULT_BACKGROUND
+
+function mulberry32(a) { return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 } }
+
+// ---------- the rosette: Rosette's OWN world + shapes + draw ----------
+// Imported from src/ through the dev server, so this probe draws exactly what the
+// shipped piece draws (defaults: Bloom, 8 layers, Lotus palette, Mixed shapes).
+const cfg = rosetteSchema.parse({ seed, layers: num('layers', 8) })
+const m = motionCfg(cfg)
+const look = { inks: cfg.palette.map(hexToRgb), bg: hexToRgb(cfg.background), outline: cfg.outline, width: cfg.width }
+const world = initWorld(cfg.motion, m, 300, seed)
+const fit = (RMAX) => { if (Math.abs(world.RMAX - RMAX) > 0.5) setRMax(world, RMAX) }
+function step(dt) { stepWorld(world, dt * cfg.tempo, m) }
+// Depth: Bloom's progress p runs 0 (just born, small, at the hub) to 1 (largest, fading).
+function depthOf(L) {
+  const zAge = 1 - Math.min(1, Math.max(0, L.p)), zRad = 1 - Math.min(1, L.r / world.RMAX)
+  return depthMode === 'radius' ? zRad : depthMode === 'both' ? 0.5 * (zAge + zRad) : zAge
+}
+const drawn = (L) => L.r >= 1 && L.alpha > 0.002
+function items() { return paintOrder(world).filter(drawn).map((L) => ({ L, z: depthOf(L) })) }
+// Depth pass: every copy of a layer shares one depth, so copy order does not matter.
+function paintDepth(c, cx, cy, list) {
+  for (const { L, z } of list) {
+    const g = Math.round(255 * Math.max(0, z))
+    c.globalAlpha = L.alpha; c.fillStyle = `rgb(${g},${g},${g})`
+    const hw = halfWidth(L.n, look.width * L.wj)
+    for (let k = 0; k < L.n; k++) {
+      c.save(); c.translate(cx, cy); c.rotate(L.ang + (k * Math.PI * 2) / L.n); c.scale(L.r, L.r)
+      emitShape(c, L.shape, hw); c.fill(); c.restore()
+    }
+  }
+  c.globalAlpha = 1
+}
+
+// ---------- canvas ----------
+const cv = document.getElementById('c')
+let ctx = cv.getContext('2d') // GPU canvas: only the offscreen depth buffer is read back
+let W = 0, H = 0, dpr = 1
+function sizeCanvas() {
+  W = innerWidth; H = innerHeight; dpr = devicePixelRatio || 1
+  if (mode === 'pair') {
+    cv.classList.remove('px')
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr)
+  } else {
+    cv.classList.add('px')
+    cv.width = Math.round(W / res); cv.height = Math.round(H / res)
+    buildEye()
+  }
+}
+
+// ---------- pair ----------
+function drawPair() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.fillStyle = BG; ctx.fillRect(0, 0, W, H)
+  const S = panel || Math.min((W - 60) / 2, H - 120)
+  const sep = S + 20
+  const lcx = W / 2 - sep / 2, rcx = W / 2 + sep / 2, cy = H / 2
+  fit(S * 0.5 * cfg.size)
+  const list = items()
+  const disp = (z) => pop * (z - 0.35) // >0 in front of the screen
+  // left-eye image: near things shift right. Cross view puts it on the RIGHT panel.
+  const leftEyeCx = view === 'cross' ? rcx : lcx
+  const rightEyeCx = view === 'cross' ? lcx : rcx
+  for (const [cx, sign] of [[leftEyeCx, 1], [rightEyeCx, -1]]) {
+    ctx.save()
+    ctx.beginPath(); ctx.rect(cx - S / 2, cy - S / 2, S, S); ctx.clip()
+    for (const { L, z } of list) drawLayer(ctx, L, cx + (sign * disp(z)) / 2, cy, look, W, H)
+    ctx.restore()
+    ctx.strokeStyle = 'rgba(216,211,224,.18)'; ctx.lineWidth = 1
+    ctx.strokeRect(cx - S / 2, cy - S / 2, S, S)
+    ctx.fillStyle = '#d8d3e0'
+    ctx.beginPath(); ctx.arc(cx, cy - S / 2 - 18, 4, 0, Math.PI * 2); ctx.fill() // fusion guide
+  }
+}
+
+// ---------- Magic Eye ----------
+let dcv, dctx, tile, out, img, per, maxShift, sepRow
+function buildEye() {
+  const w = cv.width, h = cv.height
+  dcv = new OffscreenCanvas(w, h); dctx = dcv.getContext('2d', { willReadFrequently: true })
+  per = Math.round(period / res); maxShift = Math.max(1, Math.round(per * deep))
+  img = ctx.createImageData(w, h); out = new Uint32Array(img.data.buffer)
+  buildTile(h)
+}
+const prgb = PALETTE.map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)))
+const pack = (r, g, b) => (255 << 24) | (b << 16) | (g << 8) | r
+function buildTile(h) {
+  tile = new Uint32Array(per * h)
+  if (pat === 'ink') {
+    const tc = new OffscreenCanvas(per, h), tx = tc.getContext('2d')
+    tx.fillStyle = BG; tx.fillRect(0, 0, per, h)
+    const r2 = mulberry32(seed ^ 0x9e37)
+    const blobs = Math.round((per * h) / 60)
+    for (let i = 0; i < blobs; i++) {
+      const c = PALETTE[Math.floor(r2() * PALETTE.length)]
+      const x = r2() * per, y = r2() * h, r = 1.5 + r2() * per * 0.09
+      tx.globalAlpha = 0.35 + r2() * 0.6; tx.fillStyle = c
+      for (const ox of [-per, 0, per]) { tx.beginPath(); tx.arc(x + ox, y, r, 0, Math.PI * 2); tx.fill() }
+    }
+    const d = tx.getImageData(0, 0, per, h).data
+    for (let i = 0; i < per * h; i++) tile[i] = pack(d[i * 4], d[i * 4 + 1], d[i * 4 + 2])
+  } else fillDots()
+}
+const dotRnd = mulberry32(seed ^ 0x51ed)
+function fillDots() {
+  for (let i = 0; i < tile.length; i++) {
+    const c = prgb[Math.floor(dotRnd() * prgb.length)], k = 0.35 + dotRnd() * 0.65
+    tile[i] = pack(c[0] * k | 0, c[1] * k | 0, c[2] * k | 0)
+  }
+}
+function drawEye() {
+  const w = cv.width, h = cv.height
+  if (pat === 'fresh') fillDots()
+  dctx.setTransform(1, 0, 0, 1, 0, 0)
+  dctx.globalAlpha = 1; dctx.fillStyle = '#000'; dctx.fillRect(0, 0, w, h)
+  fit(Math.min(w, h) * 0.5 * cfg.size)
+  // A fading layer blends its depth over what is behind it, so a new layer rises out
+  // of the layers it covers instead of punching a hole to the far plane.
+  paintDepth(dctx, w / 2, h / 2, items())
+  const dep = dctx.getImageData(0, 0, w, h).data
+  // near = smaller separation for wall-eyed viewing; cross-eyed fuses the inverse
+  const nearSmall = view === 'wall'
+  const D = img.data
+  // Centre-out: the pattern strip sits at the screen centre and the repeats grow
+  // outward both ways, so a depth change disturbs only the side it is on and the
+  // hidden flower is centred. Each link's separation uses the depth at the link's
+  // MIDPOINT (two-step estimate), and is fractional: the source pixel is a blend
+  // of its two neighbours, so a slowly sinking layer slides instead of stepping.
+  const c0 = Math.max(0, Math.floor(w / 2 - per / 2)), c1 = Math.min(w, c0 + per)
+  if (!sepRow || sepRow.length !== w) sepRow = new Float32Array(w)
+  const k = (nearSmall ? -1 : 1) * maxShift / 255, base = per - (nearSmall ? 0 : maxShift)
+  const hp = per >> 1
+  for (let y = 0; y < h; y++) {
+    const row = y * w, trow = y * per
+    for (let x = 0; x < w; x++) sepRow[x] = base + dep[(row + x) << 2] * k
+    for (let x = c0; x < c1; x++) out[row + x] = tile[trow + (x - c0)]
+    // The right pass starts INSIDE the strip (at the smallest separation) so the
+    // links whose midpoints sit at the very centre are written too; starting at
+    // the strip's edge left a band up to maxShift wide uncoded, a vertical seam
+    // of noise through the middle of the flower. Each pixel still has exactly
+    // one source, so the links stay consistent.
+    for (let dir = 1; dir >= -1; dir -= 2) {
+      const xs = dir > 0 ? Math.min(c1, c0 + per - maxShift) : c0 - 1, xe = dir > 0 ? w : -1
+      for (let x = xs; x !== xe; x += dir) {
+        let m = x - dir * hp; m = m < 0 ? 0 : m >= w ? w - 1 : m
+        const s0 = sepRow[m]
+        m = (x - dir * s0 * 0.5) | 0; m = m < 0 ? 0 : m >= w ? w - 1 : m
+        let s = sepRow[m]
+        if (!sub) s = Math.round(s)
+        let src = x - dir * s
+        if (src > w - 2) src = w - 2
+        if (dir > 0 && src < c0) continue // still inside the strip: keep the pattern
+        const i0 = src | 0, f = src - i0, dst = row + x
+        if (f < 0.004) { out[dst] = out[row + i0]; continue }
+        const a = (row + i0) << 2, d = dst << 2, g = 1 - f
+        D[d] = D[a] * g + D[a + 4] * f; D[d + 1] = D[a + 1] * g + D[a + 5] * f
+        D[d + 2] = D[a + 2] * g + D[a + 6] * f; D[d + 3] = 255
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0)
+  // two fusion dots one repeat apart: fused, they read as three
+  ctx.fillStyle = '#fff'
+  for (const gx of [w / 2 - per / 2, w / 2 + per / 2]) { ctx.beginPath(); ctx.arc(gx, 14 / res, 4 / res, 0, Math.PI * 2); ctx.fill() }
+}
+
+// ---------- loop + HUD ----------
+const hud = document.getElementById('hud')
+let paused = false, simT = 0, last = performance.now(), fps = 0, fAcc = 0, fN = 0, cost = 0
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now
+  if (!paused) { simT += dt * speed; step(dt * speed) }
+  const t0 = performance.now()
+  if (mode === 'pair') drawPair(); else drawEye()
+  cost = cost * 0.9 + (performance.now() - t0) * 0.1
+  fAcc += dt; fN++
+  if (fAcc > 0.5) { fps = Math.round(fN / fAcc); fAcc = 0; fN = 0; renderHud() }
+  requestAnimationFrame(frame)
+}
+function renderHud() {
+  hud.innerHTML = `<b>${mode === 'pair' ? 'Stereo pair' : 'Magic Eye'}</b> · view <b>${view}</b>` +
+    (mode === 'eye' ? ` · pattern <b>${pat}</b>` : '') + ` · depth <b>${depthMode}</b> · ${fps} fps · draw ${cost.toFixed(1)} ms<br>` +
+    `Keys: <b>M</b> mode · <b>V</b> cross/wall · <b>P</b> pattern · <b>D</b> depth · <b>space</b> pause · <b>H</b> hide this<br>` +
+    (view === 'cross'
+      ? 'Cross your eyes until the two dots on top become three; hold the middle one.'
+      : 'Look "through" the screen until the two dots on top become three.')
+}
+addEventListener('keydown', (e) => {
+  const k = e.key.toLowerCase()
+  if (k === 'm') { mode = mode === 'pair' ? 'eye' : 'pair'; sizeCanvas() }
+  else if (k === 'v') view = view === 'cross' ? 'wall' : 'cross'
+  else if (k === 'p') { pat = { ink: 'dots', dots: 'fresh', fresh: 'ink' }[pat]; if (mode === 'eye') buildTile(cv.height) }
+  else if (k === 'd') depthMode = { age: 'radius', radius: 'both', both: 'age' }[depthMode]
+  else if (k === ' ') paused = !paused
+  else if (k === 'h') hud.classList.toggle('hide')
+  else return
+  e.preventDefault(); renderHud()
+})
+addEventListener('resize', sizeCanvas)
+sizeCanvas(); renderHud(); requestAnimationFrame(frame)
+window.__probe = { get fps() { return fps }, get cost() { return cost }, get mode() { return mode } }
+</script></body></html>
