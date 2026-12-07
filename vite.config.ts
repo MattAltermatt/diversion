@@ -143,8 +143,10 @@ export default defineConfig(({ command, isPreview }) => ({
       // and is 404 on Pages. NOT narrow (#426): navigations are served from the
       // precached index.html, so the first visit after every deploy runs the old shell
       // and every changed, never-opened piece asks for a filename that is gone.
-      // framework/staleShell.ts heals it with one reload once the new worker has
-      // taken the page — failure-driven, so a running piece is never restarted.
+      // framework/staleShell.ts heals it with one reload once it has PROOF the shell
+      // is stale: a newer worker took the page (event or a changed controller object),
+      // or the controlling worker's precached index.html names a different entry
+      // script. Failure-driven, so a running piece is never restarted.
       registerType: 'autoUpdate',
       // public/manifest.webmanifest is hand-authored and guarded by manifest.test.ts
       // (its missing `id` is load-bearing on this shared origin). Letting the plugin

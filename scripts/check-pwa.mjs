@@ -48,6 +48,20 @@ if (manifestLinks !== 1) {
   fail(`dist/index.html has ${manifestLinks} <link rel="manifest">, expected exactly 1.`)
 }
 
+// ── 1a. The FIRST module script must be the entry chunk ──────────────────────
+// staleShell.ts identifies a document, and the shell a reload would get, by the first
+// `script[type="module"][src]` (#426). Put another module script ahead of the entry
+// (a plugin, an analytics tag) and both sides read the same wrong URL — the proof of
+// a stale shell then never fires, with every unit test green.
+const firstModule = html.match(/<script\b[^>]*\btype="module"[^>]*\bsrc="([^"]+)"/)?.[1]
+if (!firstModule || !/\/assets\/index-[\w-]+\.js$/.test(firstModule)) {
+  fail(
+    `dist/index.html's first module script is ${firstModule ?? 'missing'}, not the\n` +
+      '  entry chunk (assets/index-*.js). staleShell.ts reads the first one as the\n' +
+      "  document's identity, so its stale-shell proof would compare the wrong file.",
+  )
+}
+
 // ── 1b. The runtime route must point at the directory the build actually emits ─
 // `chunkFileNames` writes diversion chunks to assets/d/, and the runtime route
 // matches /assets/d/. NOTHING otherwise ties those two strings together: rename the
