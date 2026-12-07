@@ -515,16 +515,28 @@ describe('contrast (SC 1.4.3 text, SC 1.4.11 non-text)', () => {
     // `.preset-select:hover { border-color: var(--line-2) }` was a NO-OP while the base
     // was also --line-2, so raising the base silently turned a dead rule into a live
     // downgrade — 3.68:1 back to 1.51:1 on hover, on the control whose dropdown IS the
-    // affordance. A state rule on a lifted control must go to --accent or --line-ctl.
-    const LIFTED = ['.preset-select', '.num input', '.seg button', '.ctl-select', '.crow .hex']
+    // affordance. A state rule on a lifted control must go to --accent, --line-ctl or
+    // --muted: an ALLOWLIST, because blocking only --line-2 let `var(--line)` (~1.2:1)
+    // or `transparent` through (#429 review).
+    const LIFTED = ['.preset-select', '.num input', '.seg button', '.ctl-select', '.crow .hex', '.ctl-val-edit']
     const rules = [...code.matchAll(/([^{}]+)\{([^}]*)\}/g)]
     expect(rules.length).toBeGreaterThan(50) // non-vacuity: the sheet parsed
     const downgrades = rules
       .filter(([, sel, body]) => /:(hover|focus|active|focus-visible)/.test(sel)
-        && /border-color:\s*var\(--line-2\)/.test(body)
+        && [...body.matchAll(/(?:^|[^-])border-color:\s*([^;]+)/g)]
+          .some(([, v]) => !/^var\(--(accent|line-ctl|muted)\)\s*$/.test(v.trim()))
         && LIFTED.some((c) => sel.includes(c)))
       .map(([, sel]) => sel.trim())
     expect(downgrades).toEqual([])
+  })
+
+  it('the slider value box shows a 3:1 underline at rest (#429, owner pick B)', () => {
+    const base = rules().find((r) => r.sel === '.ctl-val-edit')
+    expect(base, '.ctl-val-edit rule not found').toBeDefined()
+    expect(base!.body).toMatch(/border-bottom-color:\s*var\(--line-ctl\)/)
+    // Only the bottom edge: B, not C. A full border at rest is the option not taken.
+    expect(base!.body).toMatch(/border:\s*1px solid transparent/)
+    expect(base!.body).not.toMatch(/(^|[^-])border-color:/)
   })
 
   it('leaves --line-2 alone, because .tile and the .sw pill read fine as they are', () => {

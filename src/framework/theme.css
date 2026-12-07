@@ -507,6 +507,9 @@ button {
   text-align: right;
   background: transparent;
   border: 1px solid transparent;
+  /* #429 (owner pick B): an underline at rest marks the value as typeable, at 3:1
+     like every other control boundary (SC 1.4.11), without boxing ~1000 sliders. */
+  border-bottom-color: var(--line-ctl);
   border-radius: 5px;
   padding: 1px 5px;
   font-family: inherit;
@@ -517,7 +520,8 @@ button {
     border-color 0.12s;
 }
 .ctl-val-edit:hover {
-  border-color: var(--line-2);
+  /* Brighter than rest: --line-2 here would dim the underline on hover. */
+  border-color: var(--muted);
 }
 .ctl-val-edit:focus {
   outline: none;
