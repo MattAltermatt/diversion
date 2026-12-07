@@ -47,7 +47,6 @@ jobs:
       - run: npm run check:cache
       # Two framework paths no unit test can stage, driven in the runner's own Chrome
       # (#313): a mount while the tab is hidden (#298) and a URL write pending when the
-      # route moves (#303). PR-only for now — deploy.yml does not run it until it has a
-      # green record on the runner.
+      # route moves (#303). deploy.yml runs it too, since main takes direct pushes.
       - run: npm run check:browser
         timeout-minutes: 5

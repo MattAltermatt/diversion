@@ -1,7 +1,7 @@
-/// <reference types="vitest/config" />
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+import { configDefaults } from 'vitest/config'
 // Explicit .ts extension: tsconfig.node.json resolves with `module: nodenext`
 // (allowImportingTsExtensions is on), unlike the app project's bundler mode.
 import { resolveBase } from './src/framework/basePath.ts'
@@ -241,6 +241,10 @@ export default defineConfig(({ command, isPreview }) => ({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test-setup.ts'],
+    // Parallel Claude sessions keep full checkouts under .claude/worktrees/; without
+    // this, `npm test` in the main checkout also runs every worktree's suite (measured:
+    // 43,370 tests in 2,070 files instead of 8,785 in 413).
+    exclude: [...configDefaults.exclude, '.claude/**'],
     /**
      * ⚠️ 30 s, because vitest's 5 s default is wrong for THIS repo and the
      * deploy is where that gets discovered.

@@ -35,7 +35,8 @@
  *
  * NOT in `npm test`: it needs a build, a Chrome, ~20 s, and real frame timing. It is
  * deterministic in outcome — the per-frame count is 1 or 2, and the #303 ordering is
- * forced rather than raced — so CI runs it on pull requests (see ci.yml).
+ * forced rather than raced — so ci.yml runs it on pull requests and deploy.yml on
+ * every push to main.
  */
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
