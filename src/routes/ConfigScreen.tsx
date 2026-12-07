@@ -97,14 +97,22 @@ export function ConfigScreen() {
     if (search === null) return
     // Backstop for "the route moved under this write". Changing slug remounts this
     // screen, so the unmount cleanup below already drops the pending write — that is
-    // what the two regression tests exercise. It does NOT cover a destination whose
-    // chunk is cold: React keeps the old tree mounted while the new route suspends,
-    // so no cleanup runs and this frame would `replace` the DESTINATION's URL with
-    // this screen's params (`navigate({search})` carries no pathname and resolves
-    // against the router's location at call time). window.location updates
-    // synchronously inside a browser router's navigate, so it is readable with no
-    // commit. ⚠️ Inert under MemoryRouter, which never touches it — so this branch is
-    // reasoned, not test-covered; the tests below cover the remount path only.
+    // what the two regression tests exercise. It does NOT cover the gap between the
+    // router committing the URL and React committing the new tree: router updates
+    // render in a startTransition, so if that render yields across a frame, this
+    // write runs with history already moved and this screen still mounted, and would
+    // `replace` the DESTINATION's URL with this screen's params (`navigate({search})`
+    // carries no pathname and resolves against the router's location at call time).
+    // Cold and warm destinations are alike here: DiversionRoute is keyed by slug, so a
+    // cold piece commits its Suspense fallback (unmounting this screen) rather than
+    // holding this tree on screen. In Chromium the gap was never observed on a real
+    // navigation — most likely because React 19 renders a transition started inside a
+    // popstate event eagerly, and a link click's render finished before the next
+    // frame — so this line is insurance for a slow device (not reproduced). window.location updates synchronously
+    // inside a browser router's navigate, so it is readable with no commit. ⚠️ Inert
+    // under MemoryRouter; the unit tests cover the remount path only, and
+    // `npm run check:browser` (#313) FORCES the gap in a real Chrome and fails when the
+    // line below is removed.
     if (queuedFor !== null && queuedFor !== window.location.pathname) return
     try {
       // preventScrollReset (#302): <ScrollRestoration/> lives in Root and its restore

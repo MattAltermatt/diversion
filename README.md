@@ -28,6 +28,7 @@ npm run size     # entry-chunk + precache budgets (after a build)
 npm run check:pwa # service worker + manifest contracts
 npm run check:preload # deep-link modulepreload map (after a build)
 npm run check:cache # every emitted file has exactly one caching lane (after a build)
+npm run check:browser # real headless Chrome: hidden-tab mount (#298), URL-write guard (#303) (after a build)
 ```
 
 Routes:

@@ -45,3 +45,9 @@ jobs:
       # offline warm must reach all of them (#296). A second `?url` asset would
       # otherwise be cached by nothing, with every gate above still green.
       - run: npm run check:cache
+      # Two framework paths no unit test can stage, driven in the runner's own Chrome
+      # (#313): a mount while the tab is hidden (#298) and a URL write pending when the
+      # route moves (#303). PR-only for now — deploy.yml does not run it until it has a
+      # green record on the runner.
+      - run: npm run check:browser
+        timeout-minutes: 5
