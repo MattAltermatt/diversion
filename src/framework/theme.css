@@ -994,6 +994,11 @@ input[type='color'] {
 .mcell { position: relative; aspect-ratio: 1 / 1; border-radius: 5px; border: 1px solid rgba(255, 255, 255, 0.06); cursor: ns-resize; display: flex; align-items: center; justify-content: center; touch-action: none; }
 .mcell.diag { border-color: rgba(255, 255, 255, 0.34); }
 .mcell.active { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Keyboard access to the grid (#306, SC 2.1.1/2.4.7): the focused cell takes the same
+   ring as the hovered one (moving by key clears the hover, so only one shows), and the
+   key hint is persistent — styled as the axis line above it. */
+.mcell:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.matrix-keys { font-size: 10px; color: var(--muted); }
 .mval { font-size: 9px; color: rgba(255, 255, 255, 0.6); pointer-events: none; }
 .matrix-axis { font-size: 10px; color: var(--muted); }
 .matrix-readout { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--fg); }

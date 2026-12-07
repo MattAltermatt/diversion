@@ -81,8 +81,23 @@ field identity (WCAG 2.2 SC 4.1.2, Level A). Every control now names its own inp
 it. That sweep derives its `ui` kind list from **`SchemaForm`'s own dispatch — both
 `controlFor`'s switch and the three `meta.ui ===` branches that precede it** — because a
 config-aware control gets a dedicated `renderField` branch (see `ui:'matrix'` above) and
-a switch-only derivation would hand the next one zero coverage. Its three exemptions are
-declared with reasons, and one that stops applying fails.
+a switch-only derivation would hand the next one zero coverage. Its two exemptions
+(`hidden`, `group`) are declared with reasons, and one that stops applying fails; the
+sweep counts a focusable `[role="gridcell"]` as a form element, which is how the matrix
+joined it.
+
+**The interaction matrix is an ARIA data grid (#306, SC 2.1.1) — NOT a set of sliders.**
+ONE roving tab stop; arrows and Home/End **move** between cells, and values ride other
+keys (`+`/`−` ±0.05, PgUp/PgDn ±0.25, `0`, Enter types), so moving can never write.
+`role="slider"` shipped first and died in review: a slider promises that arrows — and an
+AT's increment gesture — change the value, which here would move to another cell. Any
+modifier returns early, or Cmd/Ctrl + `=`/`−`/`0` zooms the matrix instead of the page.
+Every key goes through the same `commit` a drag does (Symmetric mirroring and the
+full-length Custom write are shared). The key hint is **persistent**: a focus-only hint
+reflowed the panel on every pointer focus and slid Reset out from under a click. It
+describes the GRID only (per cell it re-reads after every arrow), and value changes are
+announced from a hidden atomic `aria-live` node written only by the key path — a live
+readout spoke on every hover and drag move, in fragments.
 
 Two shapes that are NOT just a missing label:
 - **State, not just name.** `Segmented` carried selection in a CSS class alone, which

@@ -845,3 +845,26 @@ describe('AnimationHost pointer seam (#9)', () => {
     unmount()
   })
 })
+
+// #306 SC 1.1.1: a gallery tile's canvas is decorative (the card's heading and blurb name
+// it), so it is hidden; a viewer-driven mount (Play/Config) is the thing being operated,
+// so it stays exposed — and must then carry a role and a name, or it announces nothing.
+describe('AnimationHost canvas text alternative (#306)', () => {
+  it('hides a gallery-tile canvas from assistive tech', () => {
+    const { container } = render(
+      <AnimationHost diversion={makeDiv([], true)} config={{ v: 0 }} interactive={false} />,
+    )
+    const cv = container.querySelector('canvas')!
+    expect(cv).toHaveAttribute('aria-hidden', 'true')
+    expect(cv).not.toHaveAttribute('role')
+    expect(cv).not.toHaveAttribute('aria-label')
+  })
+
+  it('exposes a viewer-driven canvas as an image named by the piece title', () => {
+    const { container, getByRole } = render(
+      <AnimationHost diversion={makeDiv([], true)} config={{ v: 0 }} />,
+    )
+    expect(container.querySelector('canvas')).not.toHaveAttribute('aria-hidden', 'true')
+    expect(getByRole('img', { name: 'Fake' }).tagName).toBe('CANVAS')
+  })
+})

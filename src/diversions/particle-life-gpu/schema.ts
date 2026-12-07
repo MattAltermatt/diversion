@@ -41,7 +41,7 @@ export const particleLifeGpuSchema = z.object({
             help: 'Nudges every relationship toward attraction (positive → clumpy cells) or repulsion (negative → skittish gas). 0 = whatever the seed rolled.' }),
   matrix: z.array(z.number().min(-1).max(1)).optional()
     .meta({ section: 'Forces', ui: 'matrix', label: 'Interaction matrix',
-            help: 'Per-species attract/repel table. Drag cells to hand-tune relationships; Reset to seed re-rolls it. Changing Matrix seed (or Seed while it follows), or Species, rebuilds it.',
+            help: 'Per-species attract/repel table. Drag cells (or Tab into the grid and use the keys it shows) to hand-tune relationships; Reset to seed re-rolls it. Changing Matrix seed (or Seed while it follows), or Species, rebuilds it.',
             deriveFrom: (c: { colors: number; seed: number; matrixSeed: number; symmetry: 'Asymmetric' | 'Symmetric'; attractBias: number }) =>
               [...buildMatrix(c.colors, c.matrixSeed || c.seed, c.symmetry, c.attractBias)] }),
 

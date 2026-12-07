@@ -597,7 +597,12 @@ export function AnimationHost({
         // the canvas decorative and `aria-hidden` correct. On a mount the viewer DRIVES
         // (Play/Config), it stays exposed, because there the canvas is the thing being
         // operated rather than a thumbnail. Keyed on `interactive` for exactly that reason.
+        // There it was exposed but NAMELESS — no role, no label, so nothing was announced.
+        // `role="img"` + the piece's title gives it a text alternative (SC 1.1.1); the
+        // description already sits in the page beside it, so the name stays short.
         aria-hidden={!interactive}
+        role={interactive ? 'img' : undefined}
+        aria-label={interactive ? diversion.title : undefined}
       />
       {showChrome && (
         <div className="anim-bar">

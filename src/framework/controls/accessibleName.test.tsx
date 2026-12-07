@@ -30,6 +30,8 @@ import { Toggle } from './Toggle'
 import { Swatch } from './Swatch'
 import { ColorList } from './ColorList'
 import { ImagePicker } from './ImagePicker'
+import { MatrixEditor } from './MatrixEditor'
+import { particleLifeGpuSchema } from '../../diversions/particle-life-gpu/schema'
 
 const LABEL = 'Hue start'
 
@@ -51,12 +53,22 @@ const CASES: Record<string, () => void> = {
     render(<ColorList value={['#3366cc', '#cc3366']} onChange={vi.fn()} meta={{ ui: 'colorList', label: LABEL }} />),
   image: () =>
     render(<ImagePicker value={undefined} onChange={vi.fn()} meta={{ ui: 'image', label: LABEL }} />),
+  // Config-aware: reads `colors`/`palette` from the whole config. The cells are
+  // focusable role="gridcell"s (#306 SC 2.1.1), which formElements() now includes.
+  matrix: () =>
+    render(
+      <MatrixEditor
+        config={particleLifeGpuSchema.parse({ colors: 3 })}
+        onConfigChange={vi.fn()}
+        meta={{ ui: 'matrix', label: LABEL }}
+      />,
+    ),
 }
 
 /** Every focusable form element the render produced. */
 function formElements(): HTMLElement[] {
   return [
-    ...document.querySelectorAll<HTMLElement>('input, select, textarea, button, [role="switch"]'),
+    ...document.querySelectorAll<HTMLElement>('input, select, textarea, button, [role="switch"], [role="gridcell"][tabindex]'),
   ].filter((el) => !(el as HTMLInputElement).disabled)
 }
 
@@ -79,7 +91,6 @@ describe('every control exposes an accessible name (SC 4.1.2)', () => {
     const EXEMPT: Record<string, string> = {
       hidden: 'renders null — a schema-only field carries no control',
       group: 'recurses into SchemaForm, so its children are covered by their own kinds',
-      matrix: 'MatrixEditor: its buttons carry text; its CELLS are #306 SC 2.1.1, still open',
     }
     const branched = [...src.matchAll(/meta\.ui === '([A-Za-z]+)'/g)].map((m) => m[1])
     expect(branched.length).toBeGreaterThan(0) // non-vacuity: the branches were found
@@ -110,7 +121,7 @@ describe('every control exposes an accessible name (SC 4.1.2)', () => {
       // assertion above still applies to every individual element.
       const carriers = [
         ...formElements(),
-        ...document.querySelectorAll<HTMLElement>('[role="group"]'),
+        ...document.querySelectorAll<HTMLElement>('[role="group"], [role="grid"]'),
       ]
       const named = carriers.map((el) => computeAccessibleName(el))
       expect(named.some((n) => n.includes(LABEL))).toBe(true)

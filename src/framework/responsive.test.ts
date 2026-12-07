@@ -438,6 +438,30 @@ describe('slider focus indicator', () => {
   })
 })
 
+// The interaction-matrix cells became keyboard-operable in #306 (SC 2.1.1). A focusable
+// <div> gets the UA's own ring, which a later `outline` reset on .mcell would silently
+// remove — so the cell's indicator is stated, and on :focus-visible for the same reason
+// the slider's is (a pointer drag on a cell must not paint a ring).
+describe('matrix cell focus indicator', () => {
+  it('rings the focused cell with the accent', () => {
+    const rule = css.match(/\.mcell:focus-visible\s*\{([^}]*)\}/)
+    expect(rule).not.toBeNull()
+    expect(rule![1]).toMatch(/outline:\s*2px solid var\(--accent\)/)
+  })
+
+  it('never suppresses the ring on plain :focus', () => {
+    expect(css).not.toMatch(/\.mcell:focus\s*\{[^}]*outline:\s*(none|0)/)
+  })
+
+  // A focus-only hint was the first version: it reflowed the panel on every pointer
+  // focus, and a click moving focus off the grid hid it mid-click, sliding Reset out
+  // from under the pointer. The hint must never be toggled by a focus state.
+  it('keeps the key hint persistent — never hidden or toggled by focus', () => {
+    expect(css).not.toMatch(/\.matrix-keys\s*\{[^}]*(display:\s*none|visibility:\s*hidden)/)
+    expect(css).not.toMatch(/:(focus|focus-within|focus-visible)[^{]*\.matrix-keys/)
+  })
+})
+
 // Contrast conformance from #306's audit. These are computed ratios, not eyeballed —
 // the arithmetic lives here so a future palette edit that quietly drops one below its
 // threshold fails rather than shipping. Uses this file's module-level `css`.
