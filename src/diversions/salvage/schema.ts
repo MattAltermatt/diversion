@@ -83,7 +83,9 @@ export const salvageSchema = z.object({
             help: 'How bright trails are drawn. Purely visual — recruitment is unaffected.' }),
 
   // ─── Color ────────────────────────────────────────────────────────────────
-  background: z.string().default('#07080c')
+  // 6-hex only (#312) — same reasoning as ablation's background, whose contrastFloor
+  // this one shares.
+  background: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#07080c')
     .meta({ section: 'Color', ui: 'color', label: 'Background',
             help: 'The ground. The picture\'s darkest colour is lifted clear of it so no piece '
                 + 'can vanish against the floor.' }),

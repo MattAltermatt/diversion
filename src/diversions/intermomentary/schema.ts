@@ -44,11 +44,11 @@ export const intermomentarySchema = z.object({
     background: hex6.default('#05070d')
       .meta({ ui: 'color', label: 'Background', help: 'The ground color, painted every frame.' }),
     inkA: hex8.default('#59e0ffcc')
-      .meta({ ui: 'color', label: 'Ink A',
+      .meta({ ui: 'color', alpha: true, label: 'Ink A',
               showWhen: { field: 'mode', equals: 'duotone' },
               help: 'The outer / even-ring ink. Overlaps add into brighter light. Alpha tempers the additive blowout.' }),
     inkB: hex8.default('#ff6ab0cc')
-      .meta({ ui: 'color', label: 'Ink B',
+      .meta({ ui: 'color', alpha: true, label: 'Ink B',
               showWhen: { field: 'mode', equals: 'duotone' },
               help: 'The inner / odd-ring ink. With one ring only Ink A shows; add a ring to see them beat.' }),
     saturation: z.number().min(0).max(100).default(85)

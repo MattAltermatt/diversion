@@ -75,7 +75,12 @@ export const ablationSchema = z.object({
             help: 'The contour bands, outermost value first. The LENGTH of this list is the '
                 + 'number of bands — two colours gives a stark black-and-white map, twenty a '
                 + 'slow topographic dissolve.' }),
-  background: z.string().default('#201c17')
+  // 6-hex only (#312): this was a bare z.string() — it took `banana` and `#201c1780`
+  // alike, and `contrastFloor` reads an 8-hex value through hexToRgb as a different,
+  // channel-shifted colour. No preset or control originates 8-hex here (only a session
+  // opened from a hand-typed 8-hex link could re-emit one), so such a link now
+  // reverts this one field to its default, per the codec's per-field contract.
+  background: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#201c17')
     .meta({ section: 'Color', ui: 'color', label: 'Background',
             help: 'What a destroyed cell leaves behind, and the ground a picture sits on. '
                 + 'A picture\'s colours are stretched to stay legible against whatever you '

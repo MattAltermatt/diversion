@@ -30,6 +30,7 @@ export interface FieldMeta {
   section?: string // groups the field under a collapsible subpanel in the config form
   collapsed?: boolean // section starts collapsed if ANY field in it sets this (e.g. 'Advanced')
   randomizeOnFreshLoad?: boolean // numeric field rolled to a fresh random value on a bare load (empty query); share-links still pin it
+  alpha?: boolean // ui:'color' — the field takes #rrggbbaa: Swatch shows an opacity row and emits 8-hex. Stated, never inferred from the value (#312); diversionMeta.test.ts requires it exactly when the Zod node accepts 8-hex
   local?: boolean // value lives only in THIS browser (e.g. an uploaded image's id) — never encoded into a link, pinned or not
   deriveFrom?: (config: any) => number[] // ui:'matrix' — derive the seed-based table (flat row-major, length colors²) from the full config, so the generic control imports no diversion math
 }

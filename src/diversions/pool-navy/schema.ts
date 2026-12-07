@@ -76,12 +76,18 @@ export const poolNavySchema = z.object({
     help: 'Chance a replacement is a dreadnought — huge, slow, and carrying a battery too ponderous to track a gunboat. Never more than one afloat.',
   }),
 
-  background: z.string().default(DEFAULTS.background).meta({
+  // 6-hex only (#312): a bare z.string() let junk through to lightnessOf(), which
+  // every faction colour is solved against, and an 8-hex value turned the per-frame
+  // ground fill into a translucent wash (trails) nobody designed. No preset or
+  // control originates 8-hex here; an old hand-typed 8-hex link reverts this field.
+  background: z.string().regex(/^#[0-9a-fA-F]{6}$/).default(DEFAULTS.background).meta({
     ui: 'color', label: 'Background', section: 'Color',
     help: 'The water. Every faction colour is solved against it — including the ones you choose — so no hull vanishes into it.',
   }),
 
-  palette: z.array(z.string()).min(2).max(10).default(DEFAULTS.palette).meta({
+  // 6-hex elements (#312): a bare z.string() took `banana`, and an 8-hex element
+  // grew ColorList opacity rows a plain load never shows.
+  palette: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).min(2).max(10).default(DEFAULTS.palette).meta({
     ui: 'colorList', label: 'Palette', section: 'Color',
     min: 2, max: 10,
     help: 'The opening factions. Once these are used up, new colours are generated on a golden-angle walk so arrivals never repeat.',

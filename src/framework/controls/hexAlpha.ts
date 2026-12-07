@@ -1,8 +1,10 @@
 // hexAlpha.ts — splitting and rejoining the alpha byte of a "#rrggbbaa" stop, shared by
-// ColorList (a palette row) and Swatch (a single colour field). Both need the same answer
-// to "does this value carry alpha", so it lives beside them rather than inside either
-// (mirrors matrixTransforms.ts), which also lets both export nothing but their component
-// so React Fast Refresh keeps working on them (#308).
+// ColorList (a palette row) and Swatch (a single colour field). ColorList still infers
+// "does this row carry alpha" from `hasAlpha` (its element nodes take exactly one length,
+// which diversionMeta.test.ts pins); Swatch takes that answer from `meta.alpha` instead
+// (#312) and uses only the split/join. Living beside both rather than inside either
+// (mirrors matrixTransforms.ts) also lets both export nothing but their component, so
+// React Fast Refresh keeps working on them (#308).
 
 /** Split a stop into rgb + alpha percent. "#rrggbbaa" carries an alpha byte;
  *  a 6-digit "#rrggbb" is alpha-less by design (e.g. an opaque density LUT whose

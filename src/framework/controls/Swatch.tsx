@@ -9,18 +9,14 @@ import { splitColor, joinColor } from './hexAlpha'
  *  rendered black and un-editable, and every pick wrote a value the field's own
  *  regex rejects — which the codec then reverted on the next load (#304).
  *
- *  The alpha affordance keys off the INCOMING VALUE's length, exactly as ColorList's
- *  rows already do (`splitColor`). That is the cleanest signal available here: a
- *  control receives only `value` + `meta`, never the Zod node, so the node's regex is
- *  invisible to it — but the value is PRODUCED by that node (its default, or a URL
- *  the node validated on decode), so an 8-hex value is proof the field takes alpha
- *  and a 6-hex value is proof it does not. It needs no new meta flag and no schema
- *  edit, and it leaves the ~238 plain 6-hex fields byte-identical: they take the
- *  `hasAlpha: false` path and still emit a bare `#rrggbb`.
- *
- *  `diversionMeta.test.ts` guards the other half of that deal — a ui:'color' field
- *  whose node rejects 6-hex must carry an 8-hex default, or nothing would ever hand
- *  this control the signal and the picker would sanitize straight back to black. */
+ *  Whether the field takes alpha is STATED by `meta.alpha`, never inferred (#312).
+ *  It used to key off the incoming value's length (8-hex = alpha), which was
+ *  ambiguous for a node accepting both lengths: ablation's background grew an
+ *  opacity row when opened from `?background=%23201c1780` and not on a plain load —
+ *  one field, two control shapes depending on how you arrived. `diversionMeta.test.ts`
+ *  requires `alpha: true` exactly when the field's Zod node accepts 8-hex, so the
+ *  flag and the node cannot disagree. The picker always gets only the rgb half, so
+ *  a stray 8-hex value on a non-alpha field still renders its colour, not black. */
 export function Swatch({
   value,
   onChange,
@@ -30,7 +26,8 @@ export function Swatch({
   onChange: (v: string) => void
   meta: FieldMeta
 }) {
-  const { rgb, alpha, hasAlpha } = splitColor(value)
+  const { rgb, alpha } = splitColor(value)
+  const hasAlpha = meta.alpha === true
 
   return (
     <div className="ctl">

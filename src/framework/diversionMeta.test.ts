@@ -92,8 +92,6 @@ function optionValues(meta: FieldMeta): string[] {
   return (meta.options ?? []).map((o) => (typeof o === 'string' ? o : o.value))
 }
 
-const HEX8 = /^#[0-9a-fA-F]{8}$/
-
 describe('the contracts below cover every control that shares the failure mode (#304)', () => {
   // The two generalised contracts name `ui` kinds, and a hand-maintained list would
   // drift the moment a control is added — which is exactly how `select` was missed
@@ -231,25 +229,52 @@ describe('diversion meta sweep — every registered diversion (#127)', () => {
       }
     })
 
-    it(`${d.id}: every ui:'color' field's Zod node accepts what <input type=color> emits (#304)`, () => {
+    it(`${d.id}: every ui:'color' field STATES whether it takes alpha, and the node agrees (#304, #312)`, () => {
       // `<input type="color">` is a SIX-hex device — its value sanitizer rewrites
-      // anything else to #000000 and it only ever emits 6-hex. Swatch grows its alpha
-      // affordance from the VALUE's length (a control never sees the Zod node), so an
-      // 8-hex field is legal ONLY if its own default carries the alpha byte: that
-      // default is the one thing that ever hands the control the signal. Without it —
-      // intermomentary's two inks before this — the picker renders black, and every
-      // pick writes a 6-hex value the field's own regex rejects, which the codec
-      // reverts on the next load.
+      // anything else to #000000 and it only ever emits 6-hex — so Swatch needs to know
+      // whether to add an alpha byte. A control never sees the Zod node, so the answer
+      // rides in `meta.alpha`. It used to be inferred from the VALUE's length, which
+      // was ambiguous for a node accepting both lengths (#312: ablation's background
+      // grew an opacity row only when opened from an 8-hex link). The flag is only
+      // trustworthy if it cannot disagree with the node, which is what this pins:
+      //   - the node accepts hex at all, and nothing that is not hex (a bare
+      //     z.string() took `banana` — three backgrounds did, until #312);
+      //   - `alpha: true` exactly when the node accepts 8-hex. A missing flag on an
+      //     8-hex node renders black-and-uneditable or writes 6-hex the node rejects;
+      //     a stray flag on a 6-hex node writes 8-hex the node rejects, reverted by
+      //     the codec on the next load.
       for (const f of fields) {
         const meta = readMeta(f.field)
+        if (meta?.alpha !== undefined) {
+          expect(meta.ui, `${f.path} declares meta.alpha but only ui:'color' reads it`).toBe('color')
+        }
         if (meta?.ui !== 'color') continue
-        if (f.node.safeParse('#aabbcc').success) continue // plain 6-hex field, nothing to prove
-        const def = f.field.safeParse(undefined)
-        const shown = def.success ? JSON.stringify(def.data) : '<no default>'
+        const takes6 = f.node.safeParse('#aabbcc').success
+        const takes8 = f.node.safeParse('#aabbccdd').success
+        expect(takes6 || takes8, `${f.path} ui:'color' node accepts neither 6- nor 8-hex`).toBe(true)
+        expect(f.node.safeParse('banana').success, `${f.path} ui:'color' node accepts a non-colour — give it a hex regex`).toBe(false)
         expect(
-          def.success && typeof def.data === 'string' && HEX8.test(def.data),
-          `${f.path} ui:'color' node rejects 6-hex '#aabbcc', so it needs an 8-hex default to ask Swatch for the alpha row — got ${shown}`,
-        ).toBe(true)
+          meta.alpha === true,
+          takes8
+            ? `${f.path} node accepts 8-hex '#aabbccdd' — declare .meta({ alpha: true }) so Swatch shows the opacity row`
+            : `${f.path} node rejects 8-hex, so it must not declare alpha: true`,
+        ).toBe(takes8)
+      }
+    })
+
+    it(`${d.id}: every ui:'colorList' element node is hex of exactly ONE length (#312)`, () => {
+      // ColorList still reads alpha off each row's LENGTH (it has no per-element meta),
+      // which is only unambiguous while the element node accepts one length. A bare
+      // z.string() — pool-navy's palette until #312 — took `banana` and both lengths,
+      // so an 8-hex link grew opacity rows a plain load never showed.
+      for (const f of fields) {
+        if (readMeta(f.field)?.ui !== 'colorList') continue
+        const elem = f.node.element
+        expect(elem, `${f.path} ui:'colorList' must back a z.array`).toBeDefined()
+        const takes6 = elem.safeParse('#aabbcc').success
+        const takes8 = elem.safeParse('#aabbccdd').success
+        expect(elem.safeParse('banana').success, `${f.path} element accepts a non-colour — give it a hex regex`).toBe(false)
+        expect(takes6 !== takes8, `${f.path} element accepts ${takes6 ? 'both 6- and 8-hex' : 'neither 6- nor 8-hex'} — ColorList infers alpha from length, so it must take exactly one`).toBe(true)
       }
     })
 
