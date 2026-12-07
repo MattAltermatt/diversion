@@ -40,7 +40,7 @@ export const poolNavyPresets: PresetGroup<PoolNavySchemaConfig>[] = [
     options: [
       {
         name: 'Pool blue',
-        patch: { background: DEFAULTS.background, palette: DEFAULTS.palette, showWakes: DEFAULTS.showWakes },
+        patch: { background: DEFAULTS.background, palette: [...DEFAULTS.palette], showWakes: DEFAULTS.showWakes },
       },
       {
         name: 'Night harbour',

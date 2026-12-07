@@ -87,7 +87,7 @@ export const poolNavySchema = z.object({
 
   // 6-hex elements (#312): a bare z.string() took `banana`, and an 8-hex element
   // grew ColorList opacity rows a plain load never shows.
-  palette: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).min(2).max(10).default(DEFAULTS.palette).meta({
+  palette: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).min(2).max(10).default([...DEFAULTS.palette]).meta({
     ui: 'colorList', label: 'Palette', section: 'Color',
     min: 2, max: 10,
     help: 'The opening factions. Once these are used up, new colours are generated on a golden-angle walk so arrivals never repeat.',

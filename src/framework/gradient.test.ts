@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest'
+import { parseHex8, type RGBA } from './color'
+import { mulberry32 } from './rng'
 import {
   hexToRgba, trailFadeAlpha, toHex2, sampleGradient, sampleGradientRGBA, sampleCyclic,
-  buildGradientLUT, gradientIndex, GRADIENT_LUT_SIZE,
+  buildGradientLUT, gradientIndex, GRADIENT_LUT_SIZE, stopCacheSize,
 } from './gradient'
 
 describe('hexToRgba', () => {
@@ -115,5 +117,61 @@ describe('gradient LUT (hot-loop lookup form)', () => {
       const want = rgb(sampleGradient(stops, t, true))
       for (let c = 0; c < 3; c++) expect(Math.abs(got[c] - want[c])).toBeLessThanOrEqual(2)
     }
+  })
+})
+
+// #274: the samplers cache parsed stops. These pin them to the pre-cache code,
+// value for value, for every finite t. (One deliberate difference: a NaN t with a
+// single stop used to throw and now returns that stop; with 2+ stops it still
+// throws, as before.)
+describe('stop cache (#274)', () => {
+  function refRGBA(stops: string[], t: number): RGBA {
+    const tc = Math.min(1, Math.max(0, t))
+    const n = stops.length
+    if (n === 1) return parseHex8(stops[0])
+    const scaled = tc * (n - 1)
+    let i = Math.floor(scaled)
+    if (i >= n - 1) i = n - 2
+    const f = scaled - i
+    const a = parseHex8(stops[i])
+    const b = parseHex8(stops[i + 1])
+    return { r: a.r + (b.r - a.r) * f, g: a.g + (b.g - a.g) * f, b: a.b + (b.b - a.b) * f, a: a.a + (b.a - a.a) * f }
+  }
+  const refCyclic = (stops: string[], t: number) => refRGBA([...stops, stops[0]], ((t % 1) + 1) % 1)
+  const hex = (rnd: () => number) =>
+    '#' + Array.from({ length: 4 }, () => Math.floor(rnd() * 256).toString(16).padStart(2, '0')).join('')
+
+  it('matches the uncached samplers exactly, across more distinct stops than the cache holds', () => {
+    const rnd = mulberry32(274)
+    for (let k = 0; k < 400; k++) {
+      const stops = Array.from({ length: 1 + Math.floor(rnd() * 6) }, () => hex(rnd))
+      for (const t of [0, 1, 0.5, -0.25, 1.75, rnd(), rnd() * 4 - 2]) {
+        expect(sampleGradientRGBA(stops, t)).toEqual(refRGBA(stops, t))
+        expect(sampleCyclic(stops, t)).toEqual(refCyclic(stops, t))
+      }
+    }
+  })
+
+  it('stays bounded under a colour-picker drag (one new stop per input event)', () => {
+    for (let k = 0; k < 2000; k++) {
+      sampleGradientRGBA([`#${k.toString(16).padStart(6, '0')}ff`, '#000000ff'], 0.5)
+    }
+    expect(stopCacheSize()).toBeGreaterThan(0)
+    expect(stopCacheSize()).toBeLessThanOrEqual(512)
+  })
+
+  it('cyclic samples cross the last-to-first segment', () => {
+    const stops = ['#000000ff', '#ffffffff']
+    // t = 0.75 sits halfway along white -> black, the segment the spread used to add.
+    expect(sampleCyclic(stops, 0.75)).toEqual({ r: 127.5, g: 127.5, b: 127.5, a: 1 })
+  })
+
+  it('a caller mutating its result cannot poison the next sample', () => {
+    const stops = ['#336699ff']
+    const first = sampleGradientRGBA(stops, 0)
+    first.r = 0
+    sampleCyclic(stops, 0.3).g = 0
+    expect(sampleGradientRGBA(stops, 0)).toEqual({ r: 0x33, g: 0x66, b: 0x99, a: 1 })
+    expect(sampleGradient(stops, 0, false)).toBe('rgba(51, 102, 153, 1)')
   })
 })

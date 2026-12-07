@@ -239,6 +239,30 @@ function drawBeams(s: PoolNavyState, ctx: CanvasRenderingContext2D, px: Px, X: P
   }
 }
 
+// factionColor + factionDark cost ~1.3 µs a hull (a lightness solve, an HSL
+// format and a regex) and depend only on (faction, palette, background), so they
+// are resolved once per faction and reused (#274). Keyed on the palette array's
+// identity through a WeakMap (a config edit hands render a new array, and
+// PoolNavyConfig.palette is readonly so nothing can mutate one in place), so
+// mounts with different palettes never evict each other and a dropped config
+// takes its entry with it. Two mounts sharing one array with different
+// backgrounds would rebuild each frame: correct, just uncached.
+type HullStyle = { fill: string; dark: string }
+const hullStyles = new WeakMap<readonly string[], { background: string; byFaction: HullStyle[] }>()
+function hullStyle(index: number, palette: readonly string[], background: string): HullStyle {
+  let entry = hullStyles.get(palette)
+  if (entry === undefined || entry.background !== background) {
+    entry = { background, byFaction: [] }
+    hullStyles.set(palette, entry)
+  }
+  let st = entry.byFaction[index]
+  if (st === undefined) {
+    st = { fill: factionColor(index, palette, background), dark: factionDark(index, palette, background) }
+    entry.byFaction[index] = st
+  }
+  return st
+}
+
 function drawHulls(s: PoolNavyState, ctx: CanvasRenderingContext2D, px: Px, X: Px, Y: Px): void {
   for (const ship of s.ships) {
     const L = px(ship.spec.lengthM)
@@ -266,9 +290,10 @@ function drawHulls(s: PoolNavyState, ctx: CanvasRenderingContext2D, px: Px, X: P
       else ctx.lineTo(x, y)
     })
     ctx.closePath()
-    ctx.fillStyle = factionColor(ship.factionIndex, s.cfg.palette, s.cfg.background)
+    const style = hullStyle(ship.factionIndex, s.cfg.palette, s.cfg.background)
+    ctx.fillStyle = style.fill
     ctx.fill()
-    ctx.strokeStyle = factionDark(ship.factionIndex, s.cfg.palette, s.cfg.background)
+    ctx.strokeStyle = style.dark
     ctx.lineWidth = Math.max(1, B * 0.14)
     ctx.stroke()
 

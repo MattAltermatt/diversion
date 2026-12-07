@@ -18,7 +18,7 @@ export interface PoolNavyConfig {
   /** Chance a replacement is a dreadnought, when the single slot is free. */
   dreadnoughtChance: number
   background: string
-  palette: string[]
+  palette: readonly string[]
   showWakes: boolean
 }
 

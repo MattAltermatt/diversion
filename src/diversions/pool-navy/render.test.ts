@@ -5,6 +5,7 @@ import { createFleet, step } from './sim'
 import { launch } from './projectiles'
 import { WEAPONS } from './weapons'
 import { render } from './render'
+import { factionColor, factionDark } from './palette'
 
 const SIZE = { width: 400, height: 300 }
 const busy = (seed: number, seconds = 60) => {
@@ -215,4 +216,38 @@ describe('render', () => {
     expect(withShells, 'each round in flight must be painted')
       .toBeGreaterThanOrEqual(withoutShells + s.shells.length)
   }, 30_000)
+
+  // #274: hull colours are cached per faction. A palette or background edit must
+  // repaint every hull in its new colours on the very next frame.
+  it('repaints hulls in the new colours after a palette or background edit', () => {
+    const s = busy(3, 5)
+    const paints = () => {
+      const ctx = make2DContext()
+      let fill = '', stroke = ''
+      const seen: { fill: string; stroke: string }[] = []
+      Object.defineProperty(ctx, 'fillStyle', { configurable: true, get: () => fill, set: (v: string) => { fill = v } })
+      Object.defineProperty(ctx, 'strokeStyle', { configurable: true, get: () => stroke, set: (v: string) => { stroke = v } })
+      const origStroke = ctx.stroke.bind(ctx)
+      ;(ctx as unknown as Record<string, unknown>).stroke = (...a: unknown[]) => {
+        seen.push({ fill, stroke })
+        return (origStroke as (...x: unknown[]) => unknown)(...a)
+      }
+      render(s, ctx)
+      return seen
+    }
+    const expectHulls = () => {
+      const seen = paints()
+      for (const ship of s.ships) {
+        const want = { fill: factionColor(ship.factionIndex, s.cfg.palette, s.cfg.background),
+          stroke: factionDark(ship.factionIndex, s.cfg.palette, s.cfg.background) }
+        expect(seen, `faction ${ship.factionIndex}`).toContainEqual(want)
+      }
+    }
+    expect(s.ships.length).toBeGreaterThan(1)
+    expectHulls()
+    s.cfg = { ...s.cfg, palette: ['#ffffff', '#ff00ff', '#00ffff', '#ffff00'] }
+    expectHulls()
+    s.cfg = { ...s.cfg, background: '#f0f0f0' }
+    expectHulls()
+  })
 })

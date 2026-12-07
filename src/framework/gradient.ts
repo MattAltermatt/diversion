@@ -7,6 +7,30 @@
 
 import { parseHex8, type RGBA } from './color'
 
+// Parsed hex8 stops, keyed by the stop string. The samplers below run per item
+// per frame in several pieces (forest's bark ramp, sand-stroke's x-gradient,
+// squiral, vermiculate), and each call used to re-parse both of its stops — ~170 ns
+// a sample, measured (#274). Entries are never handed to a caller: every
+// sampler builds a fresh object or string from them, so a caller that mutates
+// its result cannot poison the cache. Cleared wholesale past STOP_CACHE_MAX so
+// a colour-picker drag (one new string per input event) cannot grow it without
+// bound.
+const STOP_CACHE_MAX = 512
+const stopCache = new Map<string, RGBA>()
+/** Test hook: how many parsed stops are held. */
+export function stopCacheSize(): number {
+  return stopCache.size
+}
+function stop(hex: string): RGBA {
+  let c = stopCache.get(hex)
+  if (c === undefined) {
+    if (stopCache.size >= STOP_CACHE_MAX) stopCache.clear()
+    c = parseHex8(hex)
+    stopCache.set(hex, c)
+  }
+  return c
+}
+
 /** "#rrggbbaa" → "rgba(r, g, b, a)" (alpha rounded to 3 dp). */
 export function hexToRgba(hex: string): string {
   const r = parseInt(hex.slice(1, 3), 16)
@@ -46,7 +70,7 @@ export function sampleGradient(stops: string[], t: number, wrap: boolean): strin
   const fmt = (r: number, g: number, b: number, a: number) =>
     `rgba(${r}, ${g}, ${b}, ${Math.round(a * 1000) / 1000})`
   if (n === 1) {
-    const c = parseHex8(stops[0])
+    const c = stop(stops[0])
     return fmt(c.r, c.g, c.b, c.a)
   }
   const segments = wrap ? n : n - 1
@@ -54,8 +78,8 @@ export function sampleGradient(stops: string[], t: number, wrap: boolean): strin
   let i = Math.floor(scaled)
   if (i >= segments) i = segments - 1 // pull t===1 into the last segment
   const f = scaled - i
-  const a = parseHex8(stops[i])
-  const b = parseHex8(stops[wrap ? (i + 1) % n : i + 1])
+  const a = stop(stops[i])
+  const b = stop(stops[wrap ? (i + 1) % n : i + 1])
   return fmt(
     Math.round(a.r + (b.r - a.r) * f),
     Math.round(a.g + (b.g - a.g) * f),
@@ -91,24 +115,35 @@ export function gradientIndex(t: number): number {
 /** Linear-interpolate RGBA across evenly-spaced hex8 `stops` at t in [0,1].
  *  Returns interpolated channels (0-255, a 0..1) without rounding. */
 export function sampleGradientRGBA(stops: string[], t: number): RGBA {
-  const tc = Math.min(1, Math.max(0, t))
+  return lerpStops(stops, Math.min(1, Math.max(0, t)), false)
+}
+
+/** Like sampleGradientRGBA but cyclic: stop[n-1] interpolates back to stop[0]. */
+export function sampleCyclic(stops: string[], t: number): RGBA {
+  // Same arithmetic as sampling `[...stops, stops[0]]` linearly, without
+  // allocating that array on every call.
+  return lerpStops(stops, Math.min(1, Math.max(0, ((t % 1) + 1) % 1)), true)
+}
+
+/** tc must already be clamped to [0,1]. wrap=true adds the segment from the last
+ *  stop back to the first. Always returns a fresh object. */
+function lerpStops(stops: string[], tc: number, wrap: boolean): RGBA {
   const n = stops.length
-  if (n === 1) return parseHex8(stops[0])
-  const scaled = tc * (n - 1)
+  if (n === 1) {
+    const c = stop(stops[0])
+    return { r: c.r, g: c.g, b: c.b, a: c.a }
+  }
+  const segments = wrap ? n : n - 1
+  const scaled = tc * segments
   let i = Math.floor(scaled)
-  if (i >= n - 1) i = n - 2
+  if (i >= segments) i = segments - 1
   const f = scaled - i
-  const a = parseHex8(stops[i])
-  const b = parseHex8(stops[i + 1])
+  const a = stop(stops[i])
+  const b = stop(stops[i + 1 === n ? 0 : i + 1])
   return {
     r: a.r + (b.r - a.r) * f,
     g: a.g + (b.g - a.g) * f,
     b: a.b + (b.b - a.b) * f,
     a: a.a + (b.a - a.a) * f,
   }
-}
-
-/** Like sampleGradientRGBA but cyclic: stop[n-1] interpolates back to stop[0]. */
-export function sampleCyclic(stops: string[], t: number): RGBA {
-  return sampleGradientRGBA([...stops, stops[0]], ((t % 1) + 1) % 1)
 }
