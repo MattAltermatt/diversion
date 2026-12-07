@@ -36,8 +36,12 @@ const idle = (ms) => new Promise((r) => setTimeout(r, ms).unref())
 // signal handler can reap a launch that is still in flight (`launch()` has not
 // returned anything the caller could close yet).
 const live = new Set()
+/** Set once shutdown starts: a launch that fails because reapAll() killed it must not
+ *  retry, or the retry's Chrome is spawned after the snapshot below and outlives exit. */
+let reaping = false
 /** Kill every Chrome still alive and remove its profile. Safe to call twice. */
 export async function reapAll() {
+  reaping = true
   await Promise.all([...live].map((l) => l.kill()))
 }
 
@@ -61,8 +65,25 @@ function removeProfile(dir) {
   }
 }
 
-/** Launch Chrome on its own --user-data-dir and connect to the browser target. */
-export async function launch({ headless = true } = {}) {
+/** How long a cold Chrome gets to publish its DevTools port. 10 s was not enough on a
+ *  shared ubuntu-latest runner: the deploy of ff1376f failed there with no other cause. */
+const PORT_WAIT_MS = 30_000
+
+/** Launch Chrome on its own --user-data-dir and connect to the browser target. One
+ *  retry: a cold runner occasionally fails the first start, and a fresh profile and
+ *  process cost nothing next to blocking a deploy on it. */
+export async function launch(opts = {}) {
+  try {
+    return await launchOnce(opts)
+  } catch (e) {
+    if (reaping) throw e
+    console.warn(`  (Chrome launch failed, retrying once: ${e.message})`)
+    return launchOnce(opts)
+  }
+}
+
+async function launchOnce({ headless = true } = {}) {
+  if (reaping) throw new Error('shutting down; not launching Chrome')
   const dir = mkdtempSync(join(tmpdir(), 'diversion-check-'))
   const args = [
     `--user-data-dir=${dir}`,
@@ -91,6 +112,9 @@ export async function launch({ headless = true } = {}) {
         if (proc) {
           if (!exited(proc)) proc.kill()
           await reap(proc, 3000)
+          // A helper that inherited fd 2 can outlive Chrome and hold the pipe open,
+          // which would keep a passing run's event loop alive until the step timeout.
+          proc.stderr?.destroy()
         }
         removeProfile(dir)
         live.delete(entry)
@@ -99,18 +123,30 @@ export async function launch({ headless = true } = {}) {
   live.add(entry)
   const kill = entry.kill
   try {
-    proc = spawn(findChrome(), args, { stdio: 'ignore' })
+    proc = spawn(findChrome(), args, { stdio: ['ignore', 'ignore', 'pipe'] })
     proc.on('error', () => {}) // a bad CHROME_PATH surfaces as the port timeout below
+    // Keep the tail of stderr so a failed start says WHY (crash vs. slow), which the
+    // first runner failure could not.
+    let stderr = ''
+    proc.stderr.on('data', (d) => {
+      stderr = (stderr + d).slice(-1500)
+    })
     const portFile = join(dir, 'DevToolsActivePort')
     let wsUrl = null
-    for (let i = 0; i < 200 && !wsUrl && !exited(proc); i++) {
+    for (let i = 0; i < PORT_WAIT_MS / 50 && !wsUrl && !exited(proc); i++) {
       await sleep(50)
       if (existsSync(portFile)) {
         const [port, path] = readFileSync(portFile, 'utf8').trim().split('\n')
         if (port && path) wsUrl = `ws://127.0.0.1:${port}${path}`
       }
     }
-    if (!wsUrl) throw new Error('Chrome did not publish DevToolsActivePort')
+    if (!wsUrl) {
+      const how = exited(proc)
+        ? `Chrome exited (code ${proc.exitCode}, signal ${proc.signalCode})`
+        : `no port after ${PORT_WAIT_MS / 1000} s`
+      const tail = stderr.trim() ? `\n    stderr tail:\n${stderr.trim().replace(/^/gm, '      ')}` : ''
+      throw new Error(`Chrome did not publish DevToolsActivePort: ${how}${tail}`)
+    }
     conn = await connect(wsUrl)
   } catch (e) {
     await kill()
