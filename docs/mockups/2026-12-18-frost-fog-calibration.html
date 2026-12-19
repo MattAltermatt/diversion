@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- Frost fog calibration (plan Task 3). Served by the dev server, which transforms the TS imports:
+       http://localhost:5180/docs/mockups/2026-12-18-frost-fog-calibration.html?alpha=0.012&cover=0.45
+     Grows seed 7 at 1728x1080 with the real growth + per-tick strokeFog to the target cover, and
+     reports the fog canvas's alpha statistics on window.__fogStats, for comparison with
+     2026-12-18-frost-probe.html?stats=1&seed=7&cover=0.45 at the same viewport. The alpha param
+     overrides FOG_ALPHA by rescaling (strokes are drawn at FOG_ALPHA, so the page draws its own). -->
+<html><head><meta charset="utf-8"><title>Frost fog calibration</title>
+<style>body{margin:0;background:#000;color:#9cf;font:13px monospace}canvas{display:block;width:432px;height:270px;image-rendering:auto}</style>
+</head><body><canvas id="fog"></canvas><pre id="out"></pre>
+<script type="module">
+import { coverage, createGrowth, STRIDE, tick } from '/src/diversions/frost/growth.ts'
+import { FOG_SCALE, FOG_WIDTH } from '/src/diversions/frost/render.ts'
+const P = new URLSearchParams(location.search)
+const alpha = +(P.get('alpha') ?? 0.012)
+const target = +(P.get('cover') ?? 0.45)
+const W = 1728, H = 1080
+const p = { shape: P.get('shape') ?? 'Plumes', speed: 1, branch: 1, cap: 0.8, aniso: 0.5, specks: 5 }
+const g = createGrowth(W, H, +(P.get('seed') ?? 7), 1, p)
+const cv = document.getElementById('fog')
+cv.width = Math.ceil(W * FOG_SCALE); cv.height = Math.ceil(H * FOG_SCALE)
+const c = cv.getContext('2d')
+c.setTransform(FOG_SCALE, 0, 0, FOG_SCALE, 0, 0); c.lineCap = 'round'; c.lineWidth = FOG_WIDTH
+let from = 0
+while (coverage(g) < target && !g.done) {
+  tick(g, p)
+  for (let gen = 0; gen < 2; gen++) {
+    c.beginPath(); let any = false
+    for (let i = from; i < g.segN; i++) { const o = i * STRIDE; if (g.segs[o + 4] !== gen) continue; c.moveTo(g.segs[o], g.segs[o + 1]); c.lineTo(g.segs[o + 2], g.segs[o + 3]); any = true }
+    if (any) { c.strokeStyle = `rgba(200,225,255,${gen === 0 ? alpha : alpha / 2})`; c.stroke() }
+  }
+  from = g.segN
+}
+const d = c.getImageData(0, 0, cv.width, cv.height).data
+const a = []
+for (let i = 3; i < d.length; i += 4) a.push(d[i] / 255)
+a.sort((x, y) => x - y)
+window.__fogStats = { cover: coverage(g), mean: a.reduce((x, y) => x + y, 0) / a.length, p90: a[(a.length * 0.9) | 0], p99: a[(a.length * 0.99) | 0], ticks: g.ticks }
+document.getElementById('out').textContent = JSON.stringify(window.__fogStats, null, 1)
+</script></body></html>

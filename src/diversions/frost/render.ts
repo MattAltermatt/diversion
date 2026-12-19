@@ -7,8 +7,11 @@ export const WIDTH = [1.35, 0.85, 0.55, 0.45]
 export const ALPHA = [0.95, 0.8, 0.6, 0.5]
 export const FOG_SCALE = 0.25
 export const FOG_WIDTH = 14
-/** Gen-0 fog stroke alpha (gen 1 is half). Calibrated in Task 3 against the probe's haze. */
-export const FOG_ALPHA = 0.012
+/** Gen-0 fog stroke alpha (gen 1 is half). Calibrated against the approved probe's haze at cover
+ * 0.45, 1728x1080, seed 7 (docs/mockups/2026-12-18-frost-fog-calibration.html): probe mean/p90/p99
+ * 0.086/0.286/0.396, port 0.078/0.294/0.424. Recalibrate if STEP or FOG_WIDTH changes: stacking
+ * depends on how many 14 px strokes overlap per px of stem. */
+export const FOG_ALPHA = 0.034
 /** The probe's fog tint; the frost colour tints it by FOG_TINT. */
 const FOG_BASE = [200, 225, 255]
 const FOG_TINT = 0.25

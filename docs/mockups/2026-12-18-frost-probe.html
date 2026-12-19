@@ -344,6 +344,17 @@ addEventListener('resize', resize)
 resize()
 // ?warp=N fast-forwards N simulated seconds of growth (for captures)
 for (let s = 0; s < num('warp', 0) * 30 && phase === 'grow'; s++) { growStep(1 / 30); phaseT += 1 / 30 }
+// ?stats=1&cover=X (fog calibration, Frost plan Task 3): warp at the capture's 30 Hz steps to
+// cover X, then report the haze canvas's alpha statistics on window.__fogStats
+if (P.has('stats')) {
+  const target = num('cover', 0.45)
+  for (let s = 0; s < 420 * 30 && coverage() < target; s++) { growStep(1 / 30); phaseT += 1 / 30 }
+  const d = hctx.getImageData(0, 0, haze.width, haze.height).data
+  const a = []
+  for (let i = 3; i < d.length; i += 4) a.push(d[i] / 255)
+  a.sort((x, y) => x - y)
+  window.__fogStats = { cover: coverage(), mean: a.reduce((x, y) => x + y, 0) / a.length, p90: a[(a.length * 0.9) | 0], p99: a[(a.length * 0.99) | 0] }
+}
 function growStep(dt) {
   const cov = coverage(), room = Math.max(0, 1 - cov / cfg.cap)
   const slow = Math.max(0.12, Math.pow(room, 0.6))
