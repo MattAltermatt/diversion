@@ -7,7 +7,8 @@ import { advance, thawFront, type Cycle, type CycleParams } from './cycle'
 import { bandSelect, bucketByEdge, type Buckets } from './thawBand'
 import { bakeBackdrop, layoutLights, type Light } from './backdrop'
 import {
-  clearLayers, composite, createLayers, drawFresh, eraseFog, redrawAll, redrawBand, strokeFog, type Layers,
+  clearLayers, composite, createLayers, drawFresh, eraseFog, redrawAll, redrawBand, releaseLayers, strokeFog,
+  type Layers,
 } from './render'
 
 /** Fixed sim tick in microseconds (the sim integrates with TICK = 1/60 s). */
@@ -109,6 +110,7 @@ function applyResize(s: FrostState, size: Size): void {
   const ar = w / h
   if (Math.max(ar / s.aspect0, s.aspect0 / ar) > ROTATE_RATIO) {
     const night = s.cycle.night + 1
+    releaseLayers(s.L)
     Object.assign(s, newWorld(s.cfg, w, h, night), { ticks: s.ticks, frozen: s.frozen })
     if (s.frozen) preGrow(s)
     return
@@ -122,6 +124,7 @@ function applyResize(s: FrostState, size: Size): void {
   // the fog is a blur, so rescaling it is faithful
   s.L.gctx.setTransform(1, 0, 0, 1, 0, 0)
   s.L.gctx.drawImage(old.fog, 0, 0, s.L.fog.width, s.L.fog.height)
+  releaseLayers(old)
   redrawAll(s.L, s.g, s.cfg.colors.frost, frontNow(s))
   s.lights = layoutLights(s.cfg.seed, w, h, s.cfg.palette.length, s.cfg.lights)
   bake(s)
@@ -179,6 +182,10 @@ const frost = defineDiversion<typeof frostSchema, FrostState, '2d'>({
       s.sinceRedraw = 0
     }
     composite(ctx, s.L, s.cfg.fog)
+  },
+
+  teardown(s) {
+    releaseLayers(s.L)
   },
 
   resize(s, size) {

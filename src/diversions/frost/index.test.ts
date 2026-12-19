@@ -169,9 +169,10 @@ describe('frost wiring', () => {
     for (let i = 0; i < 300; i++) frost.frame(s, ctx, 0, 16.667)
     const night1 = fnv(s)
     s.cycle = { phase: 'clear', t: 4.99, p: 1, night: 1 }
-    frost.frame(s, ctx, 0, 16.667)
-    for (let i = 0; i < 299; i++) frost.frame(s, ctx, 0, 16.667)
+    frost.frame(s, ctx, 0, 16.667) // clear -> night 2 (no growth tick)
+    for (let i = 0; i < 300; i++) frost.frame(s, ctx, 0, 16.667)
     expect(s.cycle.night).toBe(2)
+    expect(s.g.ticks).toBe(300)
     expect(fnv(s)).not.toBe(night1)
   })
 
@@ -185,6 +186,20 @@ describe('frost wiring', () => {
     frost.resize!(s, { width: 2300, height: 1000 }, ctx) // 2.09x its birth aspect
     frost.frame(s, ctx, 0, 0)
     expect(s.cycle.night).toBe(3)
+  })
+
+  it('a resize mid-thaw rebuilds the thaw buckets for the remapped ice', () => {
+    const c = frostSchema.parse({ seed: 3, speed: 4, hold: 0, thaw: 60 })
+    const { s, ctx } = boot(c, { width: 400, height: 300 })
+    let guard = 0
+    while (s.cycle.phase !== 'thaw' && guard++ < 20000) frost.frame(s, ctx, 0, 50)
+    for (let i = 0; i < 100; i++) frost.frame(s, ctx, 0, 50)
+    expect(s.cycle.phase).toBe('thaw')
+    const before = s.buckets
+    frost.resize!(s, { width: 440, height: 320 }, ctx)
+    frost.frame(s, ctx, 0, 0)
+    expect(s.buckets).not.toBe(before)
+    expect(s.buckets!.order.length).toBe(s.g.segN)
   })
 
   it('thaws: each band clears and restrokes exactly the ice left, the fog retreats with it, then all clears', () => {

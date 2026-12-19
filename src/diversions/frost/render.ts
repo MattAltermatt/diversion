@@ -27,6 +27,8 @@ export interface Layers {
   fogSoft: HTMLCanvasElement
   sctx: CanvasRenderingContext2D
   backdrop: HTMLCanvasElement
+  /** The fog layer changed since its last blur: composite re-blurs only then. */
+  fogDirty: boolean
 }
 
 function canvas(w: number, h: number): HTMLCanvasElement {
@@ -48,6 +50,7 @@ export function createLayers(w: number, h: number, dpr: number): Layers {
     fog, gctx: ctx2d(fog),
     fogSoft, sctx: ctx2d(fogSoft),
     backdrop: canvas(frost.width, frost.height),
+    fogDirty: true,
   }
 }
 
@@ -103,6 +106,7 @@ export function drawFresh(L: Layers, g: Growth, frost: string): void {
 /** Stroke the gen 0/1 segments [fogFresh, segN) into the fog layer; call once per tick. */
 export function strokeFog(L: Layers, g: Growth, frost: string): void {
   if (g.fogFresh >= g.segN) return
+  L.fogDirty = true
   const c = L.gctx
   c.setTransform(FOG_SCALE, 0, 0, FOG_SCALE, 0, 0)
   c.lineCap = 'round'
@@ -166,11 +170,18 @@ export function eraseFog(L: Layers, front: number): void {
   if (w <= 0 || h <= 0) return
   L.gctx.setTransform(FOG_SCALE, 0, 0, FOG_SCALE, 0, 0)
   L.gctx.clearRect(front, front, w, h)
+  L.fogDirty = true
 }
 
 export function clearLayers(L: Layers): void {
   clearAll(L.fctx, L.frost)
   clearAll(L.gctx, L.fog)
+  L.fogDirty = true
+}
+
+/** Drop the layers' backing stores now rather than at the next GC (~60 MB at 4K). */
+export function releaseLayers(L: Layers): void {
+  for (const c of [L.frost, L.fog, L.fogSoft, L.backdrop]) { c.width = 0; c.height = 0 }
 }
 
 export function composite(ctx: CanvasRenderingContext2D, L: Layers, fog: number): void {
@@ -184,13 +195,16 @@ export function composite(ctx: CanvasRenderingContext2D, L: Layers, fog: number)
   ctx.drawImage(L.backdrop, 0, 0, W, H)
   let src: HTMLCanvasElement = L.fog
   if ('filter' in L.sctx) {
-    // blur at quarter resolution (cheap), then upscale: soft fog with no stair-steps
-    L.sctx.setTransform(1, 0, 0, 1, 0, 0)
-    L.sctx.globalAlpha = 1
-    L.sctx.clearRect(0, 0, L.fogSoft.width, L.fogSoft.height)
-    L.sctx.filter = 'blur(2px)'
-    L.sctx.drawImage(L.fog, 0, 0)
-    L.sctx.filter = 'none'
+    if (L.fogDirty) {
+      // blur at quarter resolution (cheap), then upscale: soft fog with no stair-steps
+      L.sctx.setTransform(1, 0, 0, 1, 0, 0)
+      L.sctx.globalAlpha = 1
+      L.sctx.clearRect(0, 0, L.fogSoft.width, L.fogSoft.height)
+      L.sctx.filter = 'blur(2px)'
+      L.sctx.drawImage(L.fog, 0, 0)
+      L.sctx.filter = 'none'
+      L.fogDirty = false
+    }
     src = L.fogSoft
   }
   if (fog > 0) {

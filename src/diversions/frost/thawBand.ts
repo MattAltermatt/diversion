@@ -14,6 +14,8 @@ export interface Buckets {
   order: Uint32Array
   /** start[b] = first position in order with bucket >= b; length = buckets + 1. */
   start: Uint32Array
+  /** Reused by every bandSelect of this thaw (20 Hz): no per-redraw allocation. */
+  scratch: Uint32Array
 }
 
 function minEdge(g: Growth, o: number): number {
@@ -39,16 +41,20 @@ export function bucketByEdge(g: Growth): Buckets {
   const order = new Uint32Array(n)
   const fill = count.slice(0, nb)
   for (let i = 0; i < n; i++) order[fill[bucket[i]]++] = i
-  return { order, start }
+  return { order, start, scratch: new Uint32Array(n) }
 }
 
-/** Indices to restroke for this front: key < front and bucket >= front - BAND_MARGIN. */
+/** Indices to restroke for this front: key < front and bucket >= front - BAND_MARGIN. The view
+ * aliases the buckets' scratch, so it is valid until the next call. */
 export function bandSelect(g: Growth, b: Buckets, front: number): Uint32Array {
   const nb = b.start.length - 1
   const from = Math.max(0, Math.min(nb, Math.floor(front - BAND_MARGIN)))
-  const out = new Uint32Array(b.order.length - b.start[from])
+  // key = edge of the far endpoint + a jitter >= 0, so key < front puts the nearer endpoint's
+  // bucket at or below floor(front): nothing deeper can be selected, and the scan stops there.
+  const to = b.start[Math.max(0, Math.min(nb, Math.floor(front) + 2))] // +1 more: a float32 key can round an ulp under its edge
+  const out = b.scratch
   let k = 0
-  for (let j = b.start[from]; j < b.order.length; j++) {
+  for (let j = b.start[from]; j < to; j++) {
     const i = b.order[j]
     if (g.segs[i * STRIDE + 5] < front) out[k++] = i
   }

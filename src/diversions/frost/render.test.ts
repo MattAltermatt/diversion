@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { make2DContext, type Mock2DContext } from '../../test-setup'
 import { createGrowth, STRIDE, tick, type Growth, type GrowthParams } from './growth'
-import { composite, createLayers, drawFresh, redrawAll, strokeFog, type Layers } from './render'
+import { composite, createLayers, drawFresh, eraseFog, redrawAll, strokeFog, type Layers } from './render'
 import { thawFront } from './cycle'
 
 const P: GrowthParams = { shape: 'Plumes', speed: 1, branch: 1, cap: 0.8, aniso: 0.5, specks: 5 }
@@ -95,5 +95,24 @@ describe('frost render', () => {
     const { L } = setup(10)
     composite(make2DContext(), L, 1)
     expect((L.sctx as Mock2DContext).calls).not.toContain('drawImage')
+  })
+
+  it('re-blurs the fog only when the fog layer changed', () => {
+    const { g, L } = setup(60)
+    const sctx = L.sctx as unknown as Mock2DContext & { filter: string }
+    sctx.filter = 'none' // the jsdom mock has no filter: give it one so the blur branch runs
+    const blurs = () => sctx.calls.filter((c) => c === 'drawImage').length
+    const ctx = make2DContext() as unknown as CanvasRenderingContext2D
+    composite(ctx, L, 1)
+    expect(blurs()).toBe(1)
+    composite(ctx, L, 1) // nothing changed: the soft copy is reused
+    composite(ctx, L, 1)
+    expect(blurs()).toBe(1)
+    strokeFog(L, g, ICE)
+    composite(ctx, L, 1)
+    expect(blurs()).toBe(2)
+    eraseFog(L, 20)
+    composite(ctx, L, 1)
+    expect(blurs()).toBe(3)
   })
 })
