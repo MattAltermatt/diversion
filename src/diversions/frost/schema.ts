@@ -17,7 +17,7 @@ export const frostSchema = z.object({
     .meta({ ui: 'slider', min: 0.25, max: 4, step: 0.05, label: 'Growth speed' }),
   branch: z.number().min(0.3).max(2).default(1)
     .meta({ ui: 'slider', min: 0.3, max: 2, step: 0.05, label: 'Branchiness',
-            help: 'How densely side-branches feather each stem.' }),
+            help: 'How densely side-branches feather each stem. Needles stop adding branches past 1.3.' }),
   cap: z.number().min(0.3).max(0.95).default(0.8)
     .meta({ ui: 'slider', min: 0.3, max: 0.95, step: 0.01, label: 'Coverage limit',
             help: 'No new stems start once the frost covers this much of the pane. Plumes usually '

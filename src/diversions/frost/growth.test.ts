@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  createGrowth, coverage, edgeDist, FINE, makeTip, remap, STEP, STRIDE, tick,
+  createGrowth, coverage, edgeDist, FINE, makeTip, NEEDLE_BRANCH_MAX, remap, STEP, STRIDE, tick,
   type Growth, type GrowthParams, type Tip,
 } from './growth'
 
@@ -231,5 +231,14 @@ describe('slow speed', () => {
     const g = run(createGrowth(800, 600, 7, 1, p), p, 490 * 60) // past END_AFTER in sim seconds
     expect(g.done).toBe(false)
     expect(g.tips.length).toBeGreaterThan(0)
+  })
+})
+
+describe('needle branchiness cap', () => {
+  it('Needles grow the same night at any Branchiness above the cap; Plumes do not', () => {
+    const at = (p: GrowthParams) => fnv(run(createGrowth(800, 600, 7, 1, p), p, 900))
+    expect(at({ ...NEEDLES, branch: 2 })).toBe(at({ ...NEEDLES, branch: NEEDLE_BRANCH_MAX }))
+    expect(at({ ...NEEDLES, branch: 1.2 })).not.toBe(at({ ...NEEDLES, branch: NEEDLE_BRANCH_MAX }))
+    expect(at({ ...PLUMES, branch: 2 })).not.toBe(at({ ...PLUMES, branch: NEEDLE_BRANCH_MAX }))
   })
 })

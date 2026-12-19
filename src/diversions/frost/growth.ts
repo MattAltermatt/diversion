@@ -46,6 +46,10 @@ export const STALL_GAIN = 0.005
  * the clock's rate, never its reading): stop spawning, then end even with tips alive. */
 export const CLOSE_AFTER = 420
 export const END_AFTER = 480
+/** Needles' Branchiness ceiling (owner call 2026-12-18). Measured at 1728x1080: at 1.3 a night
+ * finishes on its own in 145-188 s; at 1.4 it runs into the soft cap within a minute, and by 1.6 the
+ * hard cap (a needle's children scale as b^1.5 in count x length, so it goes supercritical). */
+export const NEEDLE_BRANCH_MAX = 1.3
 /** Fraction of segCap at which the night closes: no more spawns or barbs, live tips finish. */
 export const SOFT_CAP = 0.75
 export const TIP_CAP = 6000
@@ -245,7 +249,7 @@ export function stepTip(g: Growth, p: GrowthParams, t: Tip, d: number): boolean 
 
 function barb(g: Growth, p: GrowthParams, t: Tip, plume: boolean): void {
   const rnd = g.rnd
-  const b = p.branch
+  const b = plume ? p.branch : Math.min(p.branch, NEEDLE_BRANCH_MAX)
   if (plume) {
     const spacing = (t.gen === 0 ? 5.5 : 7.5) / Math.max(0.2, b)
     t.nextBarb = t.travelled + spacing * (0.7 + 0.6 * rnd())
