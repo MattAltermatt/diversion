@@ -200,3 +200,16 @@ describe('frost growth', () => {
     expect(ratio).toBeLessThan(4 * 1.15)
   })
 })
+
+describe('golden vector', () => {
+  // Pins the RNG draw order: a transposed rnd() call or a reordered loop gives a different
+  // night with every dispersion test still green (CLAUDE.md, "Stratify a jitter...").
+  it.each([
+    ['Plumes', PLUMES, 10125, 0x26709b94],
+    ['Needles', NEEDLES, 13524, 0x5e7764ce],
+  ] as const)('%s, seed 7, 600 ticks at 800x600', (_n, p, segN, hash) => {
+    const g = run(createGrowth(800, 600, 7, 1, p), p, 600)
+    expect(g.segN).toBe(segN)
+    expect(fnv(g)).toBe(hash)
+  })
+})

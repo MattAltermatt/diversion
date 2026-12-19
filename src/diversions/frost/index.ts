@@ -15,8 +15,10 @@ export const TICK_US = 16667
 const MAX_TICKS_PER_FRAME = 4
 /** Thaw redraws are throttled to this much sim time (≤ 20 Hz). */
 const THAW_REDRAW_MS = 50
-/** Reduced motion: the most ticks pre-grown inside setup (measured in Chrome, ≤ 150 ms). */
-export const REDUCED_TICKS = 14400
+/** Reduced motion: the most ticks pre-grown inside setup. Measured in Chrome at 1728x1080 with
+ * seed 7: Plumes 43 ms at 14400 ticks (not yet done), Needles done in 60 ms, Needles at branch 2
+ * done in 113 ms. 25200 (the 420 s backstop) lets Plumes finish at ~75 ms. */
+export const REDUCED_TICKS = 25200
 /** An aspect change past this ratio (a phone rotation) starts a new night instead of stretching. */
 const ROTATE_RATIO = 1.5
 
