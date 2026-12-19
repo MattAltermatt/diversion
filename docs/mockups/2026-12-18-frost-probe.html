@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Frost — probe</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #hud { position: fixed; left: 8px; bottom: 8px; color: #9ab; font: 12px ui-monospace, monospace;
+         background: rgba(0,0,0,.55); padding: 4px 8px; border-radius: 4px; white-space: pre; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"></div>
+<script>
+/*
+  Frost probe (#344). Tip-walk dendrites grown in from the window frame and from a few
+  dust specks, with hexagonal anisotropy, slowing as the pane fills; then a thaw that
+  retreats from the middle of the glass back to the frame, then a fresh night.
+
+  URL params (all optional):
+    shape=plume|needle   plume: curving stems dense with barbs; needle: straight 60° spines
+    scene=night|plain    night: blurred streetlight bokeh behind the glass; plain: dark ground
+    speed=1              growth speed multiplier
+    branch=1             branchiness multiplier (barb density and length)
+    cap=0.8              coverage the pane fills to (0..1, of a 12 px grid)
+    aniso=0.5            pull toward the six crystal directions (0 free .. 1 locked)
+    haze=1               frosted-glass fog strength behind the lines
+    specks=5             interior dust specks that nucleate stars
+    cycle=1              multiplier on hold / thaw lengths
+    seed=N               pin the world
+    hud=0                hide the readout
+*/
+const P = new URLSearchParams(location.search)
+const num = (k, d) => (P.has(k) ? +P.get(k) : d)
+const cfg = {
+  shape: P.get('shape') || 'plume',
+  scene: P.get('scene') || 'night',
+  speed: num('speed', 1),
+  branch: num('branch', 1),
+  cap: num('cap', 0.8),
+  aniso: num('aniso', 0.5),
+  haze: num('haze', 1),
+  specks: num('specks', 5),
+  cycle: num('cycle', 1),
+  seed: P.has('seed') ? +P.get('seed') : (Math.random() * 1e9) | 0,
+  hud: P.get('hud') !== '0',
+}
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+const cv = document.getElementById('c')
+const ctx = cv.getContext('2d')
+const hud = document.getElementById('hud')
+let W, H, dpr
+let backdrop, frost, fctx, haze, hctx, hazeSoft, hsctx
+const HAZE_SCALE = 0.25
+const FINE = 3, COARSE = 12
+let fineGrid, gw, gh, coarseGrid, cw, ch, coarseFilled
+let rnd, tips, segs, segN, phase, phaseT, nextId, spawnAcc, specksLeft, speckT, cycleN
+const TAU = Math.PI * 2, HEX = Math.PI / 3
+
+function makeCanvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c }
+
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2)
+  W = innerWidth; H = innerHeight
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr)
+  frost = makeCanvas(cv.width, cv.height); fctx = frost.getContext('2d')
+  haze = makeCanvas(Math.ceil(W * HAZE_SCALE), Math.ceil(H * HAZE_SCALE)); hctx = haze.getContext('2d')
+  hazeSoft = makeCanvas(haze.width, haze.height); hsctx = hazeSoft.getContext('2d')
+  buildBackdrop()
+  newNight()
+}
+
+function buildBackdrop() {
+  backdrop = makeCanvas(cv.width, cv.height)
+  const b = backdrop.getContext('2d')
+  b.setTransform(dpr, 0, 0, dpr, 0, 0)
+  const r = mulberry32(cfg.seed ^ 0x51ed)
+  if (cfg.scene === 'plain') {
+    b.fillStyle = '#060a12'; b.fillRect(0, 0, W, H)
+  } else {
+    const g = b.createLinearGradient(0, 0, 0, H)
+    g.addColorStop(0, '#0b1634'); g.addColorStop(0.55, '#0a1328'); g.addColorStop(1, '#05080f')
+    b.fillStyle = g; b.fillRect(0, 0, W, H)
+    // a faint glow of town light on the low sky
+    const sky = b.createRadialGradient(W * 0.5, H * 1.1, 0, W * 0.5, H * 1.1, H * 0.9)
+    sky.addColorStop(0, 'rgba(255,150,80,0.16)'); sky.addColorStop(1, 'rgba(255,150,80,0)')
+    b.fillStyle = sky; b.fillRect(0, 0, W, H)
+    // out-of-focus lights: warm sodium streetlamps, a few cool windows, a couple of far blues
+    b.globalCompositeOperation = 'lighter'
+    const n = Math.round((W * H) / 26000)
+    for (let i = 0; i < n; i++) {
+      const x = r() * W
+      const y = H * (0.35 + 0.65 * Math.pow(r(), 0.7))
+      const rad = 10 + Math.pow(r(), 2) * 46
+      const pick = r()
+      const col = pick < 0.6 ? [255, 176, 96] : pick < 0.85 ? [255, 222, 160] : [120, 170, 255]
+      const a = 0.05 + r() * 0.22
+      const gr = b.createRadialGradient(x, y, 0, x, y, rad)
+      gr.addColorStop(0, `rgba(${col},${a})`)
+      gr.addColorStop(0.8, `rgba(${col},${a * 0.9})`)
+      gr.addColorStop(0.93, `rgba(${col},${a * 1.25})`)
+      gr.addColorStop(1, `rgba(${col},0)`)
+      b.fillStyle = gr; b.beginPath(); b.arc(x, y, rad, 0, TAU); b.fill()
+    }
+    b.globalCompositeOperation = 'source-over'
+  }
+  // vignette: the frame side of the pane is darker
+  const v = b.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.hypot(W, H) * 0.6)
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.55)')
+  b.fillStyle = v; b.fillRect(0, 0, W, H)
+}
+
+function newNight() {
+  cycleN = (cycleN || 0) + 1
+  rnd = mulberry32(cfg.seed + cycleN * 7919)
+  gw = Math.ceil(W / FINE); gh = Math.ceil(H / FINE); fineGrid = new Int32Array(gw * gh)
+  cw = Math.ceil(W / COARSE); ch = Math.ceil(H / COARSE); coarseGrid = new Uint8Array(cw * ch); coarseFilled = 0
+  tips = []; segs = new Float32Array(6 * 65536); segN = 0
+  nextId = 1; spawnAcc = 0; specksLeft = cfg.specks; speckT = 2
+  phase = 'grow'; phaseT = 0
+  fctx.setTransform(1, 0, 0, 1, 0, 0); fctx.clearRect(0, 0, frost.width, frost.height)
+  hctx.setTransform(1, 0, 0, 1, 0, 0); hctx.clearRect(0, 0, haze.width, haze.height)
+  // a first scatter of stems along the frame, heavier in the corners
+  for (let i = 0; i < 10; i++) spawnEdge()
+}
+
+const coverage = () => coarseFilled / (cw * ch)
+
+function nearestHex(a, phi) { return phi + Math.round((a - phi) / HEX) * HEX }
+
+function makeTip(x, y, ang, len, gen, phi, side, fam) {
+  const plume = cfg.shape === 'plume'
+  const id = nextId++
+  return {
+    id, fam: fam || id, x, y, ang, len, gen, phi, travelled: 0,
+    curv: plume ? (rnd() - 0.5) * 0.012 * (gen === 0 ? 1 : 2) : 0,
+    nextBarb: plume ? 2 + rnd() * 3 : 8 + rnd() * 14,
+    side: side || (rnd() < 0.5 ? 1 : -1),
+  }
+}
+
+function spawnEdge() {
+  const side = (rnd() * 4) | 0
+  let t = Math.pow(rnd(), 1.7); if (rnd() < 0.5) t = 1 - t   // biased toward the corners
+  let x, y, nx, ny
+  if (side === 0) { x = t * W; y = 0; nx = 0; ny = 1 }
+  else if (side === 1) { x = W; y = t * H; nx = -1; ny = 0 }
+  else if (side === 2) { x = t * W; y = H; nx = 0; ny = -1 }
+  else { x = 0; y = t * H; nx = 1; ny = 0 }
+  const phi = rnd() * HEX
+  let ang = Math.atan2(ny, nx) + (rnd() - 0.5) * 1.6
+  if (cfg.shape === 'needle') ang = nearestHex(ang, phi)
+  const len = (140 + rnd() * 360) * Math.min(W, H) / 900
+  tips.push(makeTip(x, y, ang, len, 0, phi))
+}
+
+function spawnFromFrost() {
+  if (segN === 0) return
+  const i = ((rnd() * segN) | 0) * 6
+  const x = segs[i + 2], y = segs[i + 3]
+  const phi = rnd() * HEX
+  const ang = nearestHex(rnd() * TAU, phi)
+  tips.push(makeTip(x, y, ang, (60 + rnd() * 160) * Math.min(W, H) / 900, 1, phi))
+}
+
+function spawnSpeck() {
+  const x = W * (0.15 + 0.7 * rnd()), y = H * (0.15 + 0.7 * rnd())
+  const phi = rnd() * HEX
+  const arm = (40 + rnd() * 90) * Math.min(W, H) / 900
+  const fam = nextId
+  for (let k = 0; k < 6; k++) {
+    const t = makeTip(x, y, phi + k * HEX, arm * (0.7 + 0.6 * rnd()), 0, phi, 0, fam)
+    t.curv *= 0.3
+    tips.push(t)
+  }
+}
+
+function markCoarse(x, y) {
+  const cx = (x / COARSE) | 0, cy = (y / COARSE) | 0
+  if (cx < 0 || cy < 0 || cx >= cw || cy >= ch) return
+  const k = cy * cw + cx
+  if (!coarseGrid[k]) { coarseGrid[k] = 1; coarseFilled++ }
+}
+
+const STEP = 1.5
+const MAX_GEN = { plume: 2, needle: 3 }
+const WIDTH = [1.35, 0.85, 0.55, 0.45]
+const ALPHA = [0.95, 0.8, 0.6, 0.5]
+let frameSegs = [[], [], [], []]
+
+function pushSeg(x1, y1, x2, y2, gen) {
+  if (segN * 6 + 6 > segs.length) { const s = new Float32Array(segs.length * 2); s.set(segs); segs = s }
+  const o = segN * 6
+  const edge = Math.min(x2, y2, W - x2, H - y2)
+  segs[o] = x1; segs[o + 1] = y1; segs[o + 2] = x2; segs[o + 3] = y2; segs[o + 4] = gen
+  segs[o + 5] = edge + rnd() * 26   // thaw key: distance in from the frame, jittered
+  segN++
+  frameSegs[gen].push(x1, y1, x2, y2)
+}
+
+// advance one tip by distance d; returns false when the tip dies
+function advance(t, d) {
+  const plume = cfg.shape === 'plume'
+  const maxGen = MAX_GEN[cfg.shape]
+  while (d > 0) {
+    const s = Math.min(STEP, d); d -= s
+    if (plume) {
+      t.ang += t.curv * s + (rnd() - 0.5) * 0.05
+      const target = nearestHex(t.ang, t.phi)
+      t.ang += (target - t.ang) * cfg.aniso * 0.04
+    }
+    const nx = t.x + Math.cos(t.ang) * s, ny = t.y + Math.sin(t.ang) * s
+    if (nx < -2 || ny < -2 || nx > W + 2 || ny > H + 2) return false
+    const gx = (nx / FINE) | 0, gy = (ny / FINE) | 0
+    if (gx >= 0 && gy >= 0 && gx < gw && gy < gh) {
+      const k = gy * gw + gx, o = fineGrid[k]
+      // a stem never stops on its own barbs; only another stem's ice blocks it
+      if (o && o !== t.fam && t.travelled > 5) return false
+      fineGrid[k] = t.fam
+    }
+    pushSeg(t.x, t.y, nx, ny, t.gen)
+    markCoarse(nx, ny)
+    t.x = nx; t.y = ny; t.travelled += s; t.len -= s
+    if (t.len <= 0) return false
+    // side branches
+    if (t.gen < maxGen && t.travelled >= t.nextBarb) {
+      const b = cfg.branch
+      if (plume) {
+        const spacing = (t.gen === 0 ? 5.5 : 7.5) / Math.max(0.2, b)
+        t.nextBarb = t.travelled + spacing * (0.7 + 0.6 * rnd())
+        const ratio = t.gen === 0 ? 0.22 : 0.4
+        const bl = Math.min(t.len * 0.9, (t.gen === 0 ? 34 : 9)) * ratio * 4 * (0.45 + 0.55 * rnd()) * Math.sqrt(b)
+        if (bl > 2.5) {
+          const a = t.ang + t.side * HEX * (0.85 + 0.3 * rnd())
+          const c = makeTip(t.x, t.y, a, bl, t.gen + 1, t.phi, t.side, t.fam)
+          c.curv = t.curv * 0.5 + t.side * 0.01
+          tips.push(c)
+        }
+        t.side = -t.side
+      } else {
+        t.nextBarb = t.travelled + (10 + rnd() * 22) / Math.max(0.2, b)
+        const bl = t.len * (0.35 + 0.35 * rnd()) * Math.sqrt(b)
+        if (bl > 4) {
+          const sd = rnd() < 0.5 ? 1 : -1
+          tips.push(makeTip(t.x, t.y, t.ang + sd * HEX, bl, t.gen + 1, t.phi, 0, t.fam))
+          if (rnd() < 0.45) tips.push(makeTip(t.x, t.y, t.ang - sd * HEX, bl * 0.8, t.gen + 1, t.phi, 0, t.fam))
+        }
+      }
+    }
+  }
+  return true
+}
+
+function drawFrameSegs(skipHaze) {
+  fctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  fctx.lineCap = 'round'
+  hctx.setTransform(HAZE_SCALE, 0, 0, HAZE_SCALE, 0, 0)
+  hctx.lineCap = 'round'
+  for (let g = 0; g < 4; g++) {
+    const a = frameSegs[g]; if (!a.length) continue
+    fctx.strokeStyle = `rgba(232,244,255,${ALPHA[g]})`
+    fctx.lineWidth = WIDTH[g]
+    fctx.beginPath()
+    for (let i = 0; i < a.length; i += 4) { fctx.moveTo(a[i], a[i + 1]); fctx.lineTo(a[i + 2], a[i + 3]) }
+    fctx.stroke()
+    if (g > 1 || skipHaze) { frameSegs[g] = []; continue }   // fine barbules add sparkle, not fog
+    hctx.strokeStyle = `rgba(200,225,255,${(g === 0 ? 0.012 : 0.006) * cfg.haze})`
+    hctx.lineWidth = 14
+    hctx.beginPath()
+    for (let i = 0; i < a.length; i += 4) { hctx.moveTo(a[i], a[i + 1]); hctx.lineTo(a[i + 2], a[i + 3]) }
+    hctx.stroke()
+    frameSegs[g] = []
+  }
+}
+
+// thaw: redraw only the segments still frozen (thaw key below the front)
+function redrawFrozen(front) {
+  fctx.setTransform(1, 0, 0, 1, 0, 0); fctx.clearRect(0, 0, frost.width, frost.height)
+  // the fog cannot be rebuilt from segments (one stroke does not stack alpha), so it is
+  // erased from the middle out along the same front the ice retreats on
+  hctx.setTransform(HAZE_SCALE, 0, 0, HAZE_SCALE, 0, 0)
+  if (W - 2 * front > 0 && H - 2 * front > 0) hctx.clearRect(front, front, W - 2 * front, H - 2 * front)
+  for (let i = 0; i < segN; i++) {
+    const o = i * 6
+    if (segs[o + 5] < front) frameSegs[segs[o + 4]].push(segs[o], segs[o + 1], segs[o + 2], segs[o + 3])
+  }
+  drawFrameSegs(true)
+}
+
+let last = performance.now(), fps = 60, redrawTick = 0
+function tick(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now
+  fps += (1 / Math.max(dt, 1e-3) - fps) * 0.05
+  phaseT += dt
+  const holdLen = 25 * cfg.cycle, thawLen = 45 * cfg.cycle, clearLen = 5 * cfg.cycle
+
+  if (phase === 'grow') {
+    growStep(dt)
+    const cov = coverage()
+    if ((cov >= cfg.cap && tips.length === 0) || phaseT > 420) { phase = 'hold'; phaseT = 0 }
+    else if (cov >= cfg.cap) { spawnAcc = 0 }
+  } else if (phase === 'hold') {
+    if (phaseT > holdLen) { phase = 'thaw'; phaseT = 0 }
+  } else if (phase === 'thaw') {
+    const p = Math.min(1, phaseT / thawLen)
+    const maxKey = Math.min(W, H) / 2 + 30
+    const front = maxKey * (1 - p * p * (3 - 2 * p))
+    if (++redrawTick % 3 === 0 || p >= 1) redrawFrozen(front)
+    if (p >= 1) { phase = 'clear'; phaseT = 0 }
+  } else if (phase === 'clear') {
+    if (phaseT > clearLen) newNight()
+  }
+
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.globalAlpha = 1
+  ctx.drawImage(backdrop, 0, 0)
+  ctx.imageSmoothingEnabled = true
+  // blur at quarter resolution (cheap), then upscale: soft fog with no stair-steps
+  hsctx.clearRect(0, 0, hazeSoft.width, hazeSoft.height)
+  hsctx.filter = 'blur(2px)'
+  hsctx.drawImage(haze, 0, 0)
+  hsctx.filter = 'none'
+  ctx.drawImage(hazeSoft, 0, 0, cv.width, cv.height)
+  ctx.drawImage(frost, 0, 0)
+
+  if (cfg.hud) hud.textContent =
+    `seed ${cfg.seed}  ${cfg.shape}/${cfg.scene}  ${phase} ${phaseT.toFixed(0)}s  cover ${(coverage() * 100).toFixed(0)}%  tips ${tips.length}  segs ${segN}  ${fps.toFixed(0)} fps`
+  requestAnimationFrame(tick)
+}
+
+hud.style.display = cfg.hud ? '' : 'none'
+addEventListener('resize', resize)
+resize()
+// ?warp=N fast-forwards N simulated seconds of growth (for captures)
+for (let s = 0; s < num('warp', 0) * 30 && phase === 'grow'; s++) { growStep(1 / 30); phaseT += 1 / 30 }
+function growStep(dt) {
+  const cov = coverage(), room = Math.max(0, 1 - cov / cfg.cap)
+  const slow = Math.max(0.12, Math.pow(room, 0.6))
+  // new stems keep arriving while there is glass left
+  spawnAcc += dt * 1.6 * cfg.speed * room * (W + H) / 1500
+  while (spawnAcc >= 1) { spawnAcc -= 1; rnd() < 0.7 ? spawnEdge() : spawnFromFrost() }
+  speckT -= dt
+  if (specksLeft > 0 && speckT <= 0) { spawnSpeck(); specksLeft--; speckT = 6 + rnd() * 14 }
+  const v = 22 * cfg.speed * slow * dt, next = []
+  // for..of also visits the children advance() appends, so they step this frame too
+  for (const t of tips) { const sp = t.gen === 0 ? 1 : t.gen === 1 ? 0.8 : 0.6; if (advance(t, v * sp)) next.push(t) }
+  tips = next; if (tips.length > 6000) tips.length = 6000
+  drawFrameSegs()
+}
+requestAnimationFrame((n) => { last = n; requestAnimationFrame(tick) })
+</script>
+</body>
+</html>
