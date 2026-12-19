@@ -1,5 +1,8 @@
 import { z } from 'zod'
 
+/** Needles reach full density here; growth.ts clamps to it (owner call 2026-12-18). */
+export const NEEDLE_BRANCH_MAX = 1.3
+
 const hex6 = z.string().regex(/^#[0-9a-fA-F]{6}$/)
 
 export const DEFAULT_PALETTE = ['#ffb060', '#ffdea0', '#78aaff']
@@ -17,11 +20,12 @@ export const frostSchema = z.object({
     .meta({ ui: 'slider', min: 0.25, max: 4, step: 0.05, label: 'Growth speed' }),
   branch: z.number().min(0.3).max(2).default(1)
     .meta({ ui: 'slider', min: 0.3, max: 2, step: 0.05, label: 'Branchiness',
-            help: 'How densely side-branches feather each stem. Needles stop adding branches past 1.3.' }),
+            help: `How densely side-branches feather each stem. Needles reach full density at ${NEEDLE_BRANCH_MAX}.` }),
   cap: z.number().min(0.3).max(0.95).default(0.8)
     .meta({ ui: 'slider', min: 0.3, max: 0.95, step: 0.01, label: 'Frost depth',
-            help: 'How far the frost reaches in from the frame: low leaves a thin rim of fronds, high '
-                + 'sends long ones toward the middle. It also caps how much of the pane may be covered.' }),
+            help: 'How far the frost reaches in from the frame: low leaves a thin rim (the dust-speck stars '
+                + 'stay), high sends long plumes toward the middle. It also caps how much of the pane may '
+                + 'be covered.' }),
   aniso: z.number().min(0).max(1).default(0.5)
     .meta({ ui: 'slider', min: 0, max: 1, step: 0.05, label: 'Crystal pull',
             showWhen: { field: 'shape', equals: 'Plumes' },

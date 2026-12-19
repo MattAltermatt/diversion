@@ -18,7 +18,8 @@ const MAX_TICKS_PER_FRAME = 4
 const THAW_REDRAW_MS = 50
 /** Reduced motion: the most ticks pre-grown inside setup, always at speed 1 (speed sets the pace,
  * not the picture). END_AFTER at speed 1, so the pane is always finished. Measured in Chrome at
- * 1728x1080, seed 7: Plumes 43 ms per 14400 ticks, Needles done in 60 ms, Needles branch 2 in 113 ms. */
+ * 1728x1080, seed 7: Plumes 43 ms per 14400 ticks, Needles done in 60 ms; worst
+ * shipped form (Needles, Branchiness 1.3, depth 0.95) 89 ms tick-only in node. */
 export const REDUCED_TICKS = Math.ceil(END_AFTER * 60)
 /** An aspect change past this ratio (a phone rotation) starts a new night instead of stretching. */
 const ROTATE_RATIO = 1.5

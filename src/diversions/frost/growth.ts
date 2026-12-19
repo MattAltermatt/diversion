@@ -2,6 +2,7 @@
 // plan's Revision 2 changes (docs/superpowers/plans/2026-12-18-frost.md): fixed ticks, one segment
 // per STEP of travel, family stored per segment, soft segment cap, stall end-condition.
 import { mulberry32 } from '../../framework/rng'
+import { NEEDLE_BRANCH_MAX } from './schema'
 
 export type Shape = 'Plumes' | 'Needles'
 export interface GrowthParams {
@@ -46,10 +47,12 @@ export const STALL_GAIN = 0.005
  * the clock's rate, never its reading): stop spawning, then end even with tips alive. */
 export const CLOSE_AFTER = 420
 export const END_AFTER = 480
-/** Needles' Branchiness ceiling (owner call 2026-12-18). Measured at 1728x1080: at 1.3 a night
- * finishes on its own in 145-188 s; at 1.4 it runs into the soft cap within a minute, and by 1.6 the
- * hard cap (a needle's children scale as b^1.5 in count x length, so it goes supercritical). */
-export const NEEDLE_BRANCH_MAX = 1.3
+/** Needles' Branchiness ceiling (owner call 2026-12-18), declared in schema.ts so the help text
+ * quotes it. Measured at 1728x1080 at the default depth: at 1.3 a night finishes on its own in
+ * 145-188 s; at 1.4 it runs into the soft cap within a minute, and by 1.6 the hard cap (a needle's
+ * children scale as b^1.5 in count x length, so it goes supercritical). Stem length is the same
+ * lever, which is why Frost depth may only SHORTEN needles (see reach). */
+export { NEEDLE_BRANCH_MAX }
 /** Fraction of segCap at which the night closes: no more spawns or barbs, live tips finish. */
 export const SOFT_CAP = 0.75
 export const TIP_CAP = 6000
@@ -148,10 +151,14 @@ export function makeTip(
   }
 }
 
-/** How far stems from the frame reach in: the Frost depth slider's visible half (the `cap` field). 1 at the default 0.8,
- * so the default pane is unchanged; 0.5 leaves a rim, 0.95 sends fronds deep into the glass. */
+/** Stem length factor: the Frost depth slider's visible half (the `cap` field). 1 at the default
+ * 0.8, so the default pane is unchanged; 0.5 leaves a rim, 0.95 sends plumes deep into the glass.
+ * Needles only ever shorten: their children scale with stem length, so a longer needle at
+ * Branchiness 1.3 goes supercritical exactly like a higher Branchiness (8/8 seeds hit SOFT_CAP at
+ * depth 0.95 before this clamp); their cover already follows the limit itself. */
 export function reach(p: GrowthParams): number {
-  return Math.pow(p.cap / 0.8, 1.6)
+  const r = Math.pow(p.cap / 0.8, 1.6)
+  return p.shape === 'Needles' ? Math.min(1, r) : r
 }
 
 function spawnEdge(g: Growth, p: GrowthParams): void {
@@ -178,7 +185,7 @@ function spawnFromFrost(g: Growth, p: GrowthParams): void {
   const o = ((rnd() * g.segN) | 0) * STRIDE
   const phi = rnd() * HEX
   const ang = nearestHex(rnd() * TAU, phi)
-  g.tips.push(makeTip(g, p, g.segs[o + 2], g.segs[o + 3], ang, (60 + rnd() * 160) * scale(g), 1, phi))
+  g.tips.push(makeTip(g, p, g.segs[o + 2], g.segs[o + 3], ang, (60 + rnd() * 160) * scale(g) * reach(p), 1, phi))
   g.spawned++
 }
 

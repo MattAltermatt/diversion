@@ -3,6 +3,7 @@ import {
   createGrowth, coverage, edgeDist, FINE, makeTip, NEEDLE_BRANCH_MAX, reach, remap, STEP, STRIDE, tick,
   type Growth, type GrowthParams, type Tip,
 } from './growth'
+import { frostSchema } from './schema'
 
 const PLUMES: GrowthParams = { shape: 'Plumes', speed: 1, branch: 1, cap: 0.8, aniso: 0.5, specks: 5 }
 const NEEDLES: GrowthParams = { ...PLUMES, shape: 'Needles' }
@@ -247,7 +248,7 @@ describe('needle branchiness cap', () => {
 })
 
 describe('frost depth', () => {
-  it('leaves the default pane alone and keeps the frost to a rim when lowered', () => {
+  it('leaves the default pane alone and keeps the frame stems to a rim when lowered', () => {
     expect(reach({ ...PLUMES, cap: 0.8 })).toBe(1)
     // how far in the frost reaches: the 95th-percentile depth of segment ends (specks off, so
     // every stem comes from the frame)
@@ -264,5 +265,27 @@ describe('frost depth', () => {
     // end is not asserted: on a small pane long fronds meet other ice first, so it adds fullness
     // (cover 0.49 -> 0.55 at 1728x1080), not depth
     expect(depth(0.45)).toBeLessThan(depth(0.8) * 0.6)
+  })
+})
+
+describe('frost depth on Needles', () => {
+  it('never lengthens needles, so the deepest depth at the Branchiness cap does not grow more than the default', () => {
+    expect(reach({ ...NEEDLES, cap: 0.95 })).toBe(1)
+    expect(reach({ ...NEEDLES, cap: 0.5 })).toBeLessThan(1)
+    // at Branchiness 1.3 some seeds meet the soft cap at the default depth already (that is the
+    // owner's accepted stop); what depth must not do is push them further. Unclamped, depth 0.95
+    // took seed 8 from 0.58 of segCap to past the soft cap.
+    const peak = (seed: number, cap: number) => {
+      const p = { ...NEEDLES, branch: NEEDLE_BRANCH_MAX, cap }
+      const g = createGrowth(1728, 1080, seed, 1, p)
+      let m = 0
+      for (let i = 0; i < 40000 && !g.done; i++) { tick(g, p); m = Math.max(m, g.segN) }
+      return m / g.segCap
+    }
+    for (const seed of [8, 11]) expect(peak(seed, 0.95)).toBeLessThan(peak(seed, 0.8) + 0.05)
+  }, 120000)
+
+  it('the Branchiness help quotes the cap', () => {
+    expect(frostSchema.shape.branch.meta()?.help).toContain(String(NEEDLE_BRANCH_MAX))
   })
 })
