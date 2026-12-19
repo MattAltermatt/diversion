@@ -161,6 +161,12 @@ export function reach(p: GrowthParams): number {
   return p.shape === 'Needles' ? Math.min(1, r) : r
 }
 
+/** Sprouts off existing ice follow depth on Plumes (else a low depth is no rim); needles keep full
+ * length, since short sprouts never reach their first branch (4 in 5 segments bare at depth 0.3). */
+function sprout(p: GrowthParams): number {
+  return p.shape === 'Plumes' ? reach(p) : 1
+}
+
 function spawnEdge(g: Growth, p: GrowthParams): void {
   const rnd = g.rnd
   const side = (rnd() * 4) | 0
@@ -185,7 +191,7 @@ function spawnFromFrost(g: Growth, p: GrowthParams): void {
   const o = ((rnd() * g.segN) | 0) * STRIDE
   const phi = rnd() * HEX
   const ang = nearestHex(rnd() * TAU, phi)
-  g.tips.push(makeTip(g, p, g.segs[o + 2], g.segs[o + 3], ang, (60 + rnd() * 160) * scale(g) * reach(p), 1, phi))
+  g.tips.push(makeTip(g, p, g.segs[o + 2], g.segs[o + 3], ang, (60 + rnd() * 160) * scale(g) * sprout(p), 1, phi))
   g.spawned++
 }
 

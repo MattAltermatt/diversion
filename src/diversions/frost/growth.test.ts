@@ -289,3 +289,20 @@ describe('frost depth on Needles', () => {
     expect(frostSchema.shape.branch.meta()?.help).toContain(String(NEEDLE_BRANCH_MAX))
   })
 })
+
+describe('frost depth on sprouts', () => {
+  it('plume sprouts off existing ice keep to the rim too', () => {
+    // the deepest 1% of segment ends, frame stems and sprouts together (specks off). Measured 49 vs
+    // 269 px; with sprouts unscaled the low end reads 135
+    const p99 = (cap: number) => {
+      const p = { ...PLUMES, cap, specks: 0 }
+      const g = createGrowth(800, 600, 7, 1, p)
+      for (let i = 0; i < 40000 && !g.done; i++) tick(g, p)
+      const d: number[] = []
+      for (let k = 0; k < g.segN; k++) d.push(edgeDist(g, g.segs[k * STRIDE + 2], g.segs[k * STRIDE + 3]))
+      d.sort((a, b) => a - b)
+      return d[Math.floor(d.length * 0.99)]
+    }
+    expect(p99(0.3)).toBeLessThan(p99(0.8) * 0.3)
+  })
+})
