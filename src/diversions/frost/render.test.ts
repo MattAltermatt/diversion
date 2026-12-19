@@ -72,6 +72,12 @@ describe('frost render', () => {
     composite(ctx, L, 1.5)
     const first = log.indexOf('drawImage')
     expect(log.slice(0, first)).toEqual(expect.arrayContaining(['globalAlpha=1', 'globalCompositeOperation=source-over']))
+    // every blit after the first sets its own alpha since the previous one
+    let since = 0
+    for (let i = first + 1; i < log.length; i++) {
+      if (log[i].startsWith('globalAlpha')) since++
+      if (log[i] === 'drawImage') { expect(since).toBeGreaterThan(0); since = 0 }
+    }
     expect(log.filter((x) => x === 'drawImage')).toHaveLength(4) // backdrop, fog, fog again (>1), frost
     const lastAlpha = log.filter((x) => x.startsWith('globalAlpha')).pop()
     expect(lastAlpha).toBe('globalAlpha=1')

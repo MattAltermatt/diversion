@@ -2,7 +2,7 @@ import { defineDiversion, type Size } from '../../framework/types'
 import { frostSchema, type FrostConfig } from './schema'
 import { presets } from './presets'
 import { meta } from './meta'
-import { createGrowth, remap, tick, type Growth, type GrowthParams } from './growth'
+import { createGrowth, END_AFTER, remap, tick, type Growth, type GrowthParams } from './growth'
 import { advance, thawFront, type Cycle, type CycleParams } from './cycle'
 import { bandSelect, bucketByEdge, type Buckets } from './thawBand'
 import { bakeBackdrop, layoutLights, type Light } from './backdrop'
@@ -15,10 +15,10 @@ export const TICK_US = 16667
 const MAX_TICKS_PER_FRAME = 4
 /** Thaw redraws are throttled to this much sim time (≤ 20 Hz). */
 const THAW_REDRAW_MS = 50
-/** Reduced motion: the most ticks pre-grown inside setup. Measured in Chrome at 1728x1080 with
- * seed 7: Plumes 43 ms at 14400 ticks (not yet done), Needles done in 60 ms, Needles at branch 2
- * done in 113 ms. 25200 (the 420 s backstop) lets Plumes finish at ~75 ms. */
-export const REDUCED_TICKS = 25200
+/** Reduced motion: the most ticks pre-grown inside setup, always at speed 1 (speed sets the pace,
+ * not the picture). END_AFTER at speed 1, so the pane is always finished. Measured in Chrome at
+ * 1728x1080, seed 7: Plumes 43 ms per 14400 ticks, Needles done in 60 ms, Needles branch 2 in 113 ms. */
+export const REDUCED_TICKS = Math.ceil(END_AFTER * 60)
 /** An aspect change past this ratio (a phone rotation) starts a new night instead of stretching. */
 const ROTATE_RATIO = 1.5
 
@@ -38,6 +38,8 @@ export interface FrostState {
   pending: Size | null
   buckets: Buckets | null
   sinceRedraw: number
+  /** Ice colour changed: restroke the whole store at the next frame (once, however many edits). */
+  recolor: boolean
 }
 
 const growthParams = (c: FrostConfig): GrowthParams => ({
@@ -69,7 +71,7 @@ function newWorld(cfg: FrostConfig, w: number, h: number, night: number): FrostS
     g: createGrowth(w, h, cfg.seed, night, growthParams(cfg)),
     cycle: { phase: 'grow', t: 0, p: 0, night },
     frozen: false,
-    accUs: 0, ticks: 0, aspect0: w / h, pending: null, buckets: null, sinceRedraw: 0,
+    accUs: 0, ticks: 0, aspect0: w / h, pending: null, buckets: null, sinceRedraw: 0, recolor: false,
   }
   bake(s)
   return s
@@ -78,6 +80,7 @@ function newWorld(cfg: FrostConfig, w: number, h: number, night: number): FrostS
 function startNight(s: FrostState): void {
   s.g = createGrowth(s.w, s.h, s.cfg.seed, s.cycle.night, growthParams(s.cfg))
   s.buckets = null
+  s.aspect0 = s.w / s.h // a rotation is judged against the night's own birth aspect
   clearLayers(s.L)
 }
 
@@ -102,7 +105,7 @@ function step(s: FrostState): void {
 
 function applyResize(s: FrostState, size: Size): void {
   const { width: w, height: h } = size
-  if (w < 1 || h < 1 || (w === s.w && h === s.h)) return
+  if (w < 1 || h < 1 || (w === s.w && h === s.h && dprNow() === s.dpr)) return
   const ar = w / h
   if (Math.max(ar / s.aspect0, s.aspect0 / ar) > ROTATE_RATIO) {
     const night = s.cycle.night + 1
@@ -127,7 +130,7 @@ function applyResize(s: FrostState, size: Size): void {
 
 /** Reduced motion: grow a whole pane inside setup, then hold it with no thaw. */
 function preGrow(s: FrostState): void {
-  const p = growthParams(s.cfg)
+  const p = { ...growthParams(s.cfg), speed: 1 }
   for (let i = 0; i < REDUCED_TICKS && !s.g.done; i++) {
     tick(s.g, p)
     strokeFog(s.L, s.g, s.cfg.colors.frost)
@@ -164,6 +167,10 @@ const frost = defineDiversion<typeof frostSchema, FrostState, '2d'>({
       n++
     }
     if (s.accUs >= TICK_US) s.accUs %= TICK_US // a long hitch: drop the excess rather than catch up
+    if (s.recolor) {
+      redrawAll(s.L, s.g, s.cfg.colors.frost, frontNow(s))
+      s.recolor = false
+    }
     drawFresh(s.L, s.g, s.cfg.colors.frost)
     if (s.cycle.phase === 'thaw' && s.buckets && s.sinceRedraw >= THAW_REDRAW_MS) {
       const front = thawFront(s.w, s.h, s.cycle.p)
@@ -181,6 +188,10 @@ const frost = defineDiversion<typeof frostSchema, FrostState, '2d'>({
   update(s, config) {
     const prev = s.cfg
     if (config.shape !== prev.shape || config.seed !== prev.seed) return false
+    // reduced motion shows one pre-grown pane: a growth edit has to grow it again
+    // (not speed: it sets the pace, and the pre-grow always runs at speed 1)
+    const shape = (c: FrostConfig) => JSON.stringify({ ...growthParams(c), speed: 0 })
+    if (s.frozen && shape(config) !== shape(prev)) return false
     s.cfg = config
     if (config.palette.length !== prev.palette.length || config.lights !== prev.lights) {
       s.lights = layoutLights(config.seed, s.w, s.h, config.palette.length, config.lights)
@@ -189,7 +200,7 @@ const frost = defineDiversion<typeof frostSchema, FrostState, '2d'>({
       config.palette.join() !== prev.palette.join() || config.lights !== prev.lights ||
       config.scene !== prev.scene || config.background !== prev.background
     ) bake(s)
-    if (config.colors.frost !== prev.colors.frost) redrawAll(s.L, s.g, config.colors.frost, frontNow(s))
+    if (config.colors.frost !== prev.colors.frost) s.recolor = true // a picker drag fires per input event
     return true
   },
 

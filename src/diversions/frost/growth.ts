@@ -42,8 +42,8 @@ export const PULL = 0.082
 export const STALL_WINDOW = 60
 /** Cover gained across the stall window below which growth is considered finished. */
 export const STALL_GAIN = 0.005
-/** Grow phase backstops, in sim seconds at speed 1 (divided by speed): stop spawning, then end
- * even with tips alive. */
+/** Grow phase backstops, in growth-seconds (sim seconds × speed, so a speed change mid-night moves
+ * the clock's rate, never its reading): stop spawning, then end even with tips alive. */
 export const CLOSE_AFTER = 420
 export const END_AFTER = 480
 /** Fraction of segCap at which the night closes: no more spawns or barbs, live tips finish. */
@@ -299,7 +299,7 @@ export function tick(g: Growth, p: GrowthParams): void {
   if (g.tips.length > TIP_CAP) g.tips.length = TIP_CAP
 
   g.ticks++
-  g.elapsed = g.ticks * TICK
+  g.elapsed += TICK * p.speed
   if (g.ticks % 60 === 0) g.coverHist.push(coverage(g))
   updateEnd(g, p)
 }
@@ -316,11 +316,11 @@ function stalled(g: Growth, p: GrowthParams): boolean {
 function updateEnd(g: Growth, p: GrowthParams): void {
   if (g.segN >= g.segCap) { g.tips = []; g.closing = true; g.done = true; return }
   // the cap needs no flag: at it room is 0, so nothing spawns
-  if (!g.closing && (g.elapsed >= CLOSE_AFTER / p.speed || g.segN >= SOFT_CAP * g.segCap || stalled(g, p))) {
+  if (!g.closing && (g.elapsed >= CLOSE_AFTER || g.segN >= SOFT_CAP * g.segCap || stalled(g, p))) {
     g.closing = true
   }
   if (g.tips.length === 0 && (g.closing || coverage(g) >= p.cap)) g.done = true
-  if (g.elapsed >= END_AFTER / p.speed) g.done = true
+  if (g.elapsed >= END_AFTER) g.done = true
 }
 
 /** Stamp a segment's cells into the fine and coarse grids (used by remap). */

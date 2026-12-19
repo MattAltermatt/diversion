@@ -213,3 +213,14 @@ describe('golden vector', () => {
     expect(fnv(g)).toBe(hash)
   })
 })
+
+describe('speed', () => {
+  it('raising the speed mid-night does not end it with stems cut off', () => {
+    const slow = { ...PLUMES, speed: 0.25 }
+    const g = run(createGrowth(800, 600, 7, 1, slow), slow, 200 * 60)
+    expect(g.done).toBe(false)
+    expect(g.tips.length).toBeGreaterThan(0)
+    tick(g, { ...PLUMES, speed: 4 })
+    expect(g.done).toBe(false)
+  })
+})

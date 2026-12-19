@@ -3,6 +3,7 @@ import { harness, make2DContext } from '../../test-setup'
 import frost, { REDUCED_TICKS, TICK_US, type FrostState } from './index'
 import { STRIDE } from './growth'
 import * as render from './render'
+import * as backdrop from './backdrop'
 import { frostSchema } from './schema'
 
 const SIZE = { width: 800, height: 600 }
@@ -54,23 +55,57 @@ describe('frost wiring', () => {
     ]) expect(frost.update!(s, { ...s.cfg, ...patch }, SIZE)).toBe(true)
   })
 
-  it('redraws the ice when its colour changes', () => {
+  it('redraws the ice in the new colour, once per frame however many edits land', () => {
     const { s, ctx } = boot()
     for (let i = 0; i < 300; i++) frost.frame(s, ctx, 0, 16.667)
     const spy = vi.spyOn(render, 'redrawAll')
-    frost.update!(s, { ...s.cfg, colors: { frost: '#ffeedd' } }, SIZE)
+    for (const c of ['#ffeedd', '#ffccbb', '#ff0000']) frost.update!(s, { ...s.cfg, colors: { frost: c } }, SIZE)
+    expect(spy).not.toHaveBeenCalled() // a picker drag fires per input event; nothing restrokes there
+    frost.frame(s, ctx, 0, 0)
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0][2]).toBe('#ff0000')
+    expect(String(s.L.fctx.strokeStyle)).toMatch(/^rgba\(255,\s*0,\s*0,/)
+    frost.frame(s, ctx, 0, 0)
     expect(spy).toHaveBeenCalledTimes(1)
   })
 
   it('keeps the frost through a resize and restarts on a rotation', () => {
     const { s, ctx } = boot()
-    for (let i = 0; i < 300; i++) frost.frame(s, ctx, 0, 16.667)
+    for (let i = 0; i < 600; i++) frost.frame(s, ctx, 0, 16.667)
     const n = s.g.segN
+    expect(s.g.tips.length).toBeGreaterThan(0)
+    const extent = () => {
+      let x = 0, y = 0
+      for (let i = 0; i < s.g.segN; i++) {
+        x = Math.max(x, s.g.segs[i * STRIDE], s.g.segs[i * STRIDE + 2])
+        y = Math.max(y, s.g.segs[i * STRIDE + 1], s.g.segs[i * STRIDE + 3])
+      }
+      return [x, y]
+    }
+    const [x0, y0] = extent()
+    const redraw = vi.spyOn(render, 'redrawAll')
     frost.resize!(s, { width: 900, height: 620 }, ctx)
     frost.frame(s, ctx, 0, 0)
     expect(s.w).toBe(900)
     expect(s.g.segN).toBe(n)
     expect(s.cycle.night).toBe(1)
+    // the new layers got the whole store restroked, and the old fog rescaled into them
+    expect(redraw).toHaveBeenCalledWith(s.L, s.g, s.cfg.colors.frost, Infinity)
+    expect((s.L.fctx as unknown as { calls: string[] }).calls).toContain('stroke')
+    expect((s.L.gctx as unknown as { calls: string[] }).calls).toContain('drawImage')
+    // everything was remapped into the new bounds, the live tips with it
+    const [x1, y1] = extent()
+    expect(x1).toBeCloseTo((x0 * 900) / 800, 1)
+    expect(y1).toBeCloseTo((y0 * 620) / 600, 1)
+    // each live tip still sits on the end of its own stem (it was scaled with the ice)
+    for (const t of s.g.tips) {
+      let near = Infinity
+      for (let i = 0; i < s.g.segN; i++) {
+        const o = i * STRIDE
+        near = Math.min(near, Math.hypot(s.g.segs[o + 2] - t.x, s.g.segs[o + 3] - t.y), Math.hypot(s.g.segs[o] - t.x, s.g.segs[o + 1] - t.y))
+      }
+      expect(near).toBeLessThan(3)
+    }
     frost.resize!(s, { width: 300, height: 650 }, ctx)
     frost.frame(s, ctx, 0, 0)
     expect(s.cycle.night).toBe(2)
@@ -89,13 +124,116 @@ describe('frost wiring', () => {
     expect(spy).toHaveBeenCalled()
   })
 
-  it('reduced motion grows a pane in setup and holds it with no thaw', () => {
+  it('reduced motion grows a finished pane in setup and holds it with no thaw', () => {
     harness.reducedMotion = true
     const { s, ctx } = boot(cfg(), { width: 400, height: 300 })
     expect(s.cycle.phase).toBe('hold')
+    expect(s.g.done).toBe(true)
     expect(s.g.segN).toBeGreaterThan(0)
-    expect(s.ticks).toBeLessThanOrEqual(REDUCED_TICKS)
+    expect(s.g.tips).toHaveLength(0)
     for (let i = 0; i < 600 * 20; i++) frost.frame(s, ctx, 0, 50)
     expect(s.cycle.phase).toBe('hold')
+  })
+
+  it('reduced motion finishes the pane at the slowest speed too, at the same picture', () => {
+    harness.reducedMotion = true
+    const slow = boot(frostSchema.parse({ seed: 3, speed: 0.25 }), { width: 400, height: 300 }).s
+    const fast = boot(frostSchema.parse({ seed: 3, speed: 1 }), { width: 400, height: 300 }).s
+    expect(slow.g.done).toBe(true)
+    expect(slow.ticks).toBeLessThanOrEqual(REDUCED_TICKS)
+    expect(fnv(slow)).toBe(fnv(fast))
+  })
+
+  it('reduced motion regrows on a growth edit, but not on a speed or colour edit', () => {
+    harness.reducedMotion = true
+    const { s } = boot(cfg(), { width: 400, height: 300 })
+    expect(frost.update!(s, { ...s.cfg, branch: 1.5 }, SIZE)).toBeFalsy()
+    expect(frost.update!(s, { ...s.cfg, specks: 2 }, SIZE)).toBeFalsy()
+    expect(frost.update!(s, { ...s.cfg, speed: 2 }, SIZE)).toBe(true)
+    expect(frost.update!(s, { ...s.cfg, colors: { frost: '#ffffff' } }, SIZE)).toBe(true)
+  })
+
+  it('re-bakes the backdrop for a palette, scene or ground change, and only then', () => {
+    const { s } = boot()
+    const bake = vi.spyOn(backdrop, 'bakeBackdrop')
+    frost.update!(s, { ...s.cfg, fog: 0.5 }, SIZE)
+    expect(bake).not.toHaveBeenCalled()
+    for (const patch of [{ palette: ['#ff0000', '#00ff00'] }, { scene: 'Plain' as const }, { background: '#000000' }]) {
+      frost.update!(s, { ...s.cfg, ...patch }, SIZE)
+    }
+    expect(bake).toHaveBeenCalledTimes(3)
+  })
+
+  it('each night is a different pane', () => {
+    const { s, ctx } = boot()
+    for (let i = 0; i < 300; i++) frost.frame(s, ctx, 0, 16.667)
+    const night1 = fnv(s)
+    s.cycle = { phase: 'clear', t: 4.99, p: 1, night: 1 }
+    frost.frame(s, ctx, 0, 16.667)
+    for (let i = 0; i < 299; i++) frost.frame(s, ctx, 0, 16.667)
+    expect(s.cycle.night).toBe(2)
+    expect(fnv(s)).not.toBe(night1)
+  })
+
+  it('judges a rotation against the current night, not the first', () => {
+    const { s, ctx } = boot(cfg(), { width: 1600, height: 1000 })
+    frost.resize!(s, { width: 1100, height: 1000 }, ctx) // 1.45x: kept
+    frost.frame(s, ctx, 0, 0)
+    expect(s.cycle.night).toBe(1)
+    s.cycle = { phase: 'clear', t: 4.99, p: 1, night: 1 }
+    frost.frame(s, ctx, 0, 16.667) // night 2 is born at 1.1
+    frost.resize!(s, { width: 2300, height: 1000 }, ctx) // 2.09x its birth aspect
+    frost.frame(s, ctx, 0, 0)
+    expect(s.cycle.night).toBe(3)
+  })
+
+  it('thaws: each band clears and restrokes exactly the ice left, the fog retreats with it, then all clears', () => {
+    const c = frostSchema.parse({ seed: 3, speed: 4, hold: 0, thaw: 15 })
+    const { s, ctx } = boot(c, { width: 400, height: 300 })
+    let guard = 0
+    while (s.cycle.phase !== 'thaw' && guard++ < 20000) frost.frame(s, ctx, 0, 50)
+    expect(s.cycle.phase).toBe('thaw')
+    const fclear = vi.fn(); const frect = vi.fn(); const gclear = vi.fn()
+    Object.assign(s.L.fctx, { clearRect: fclear, rect: frect })
+    Object.assign(s.L.gctx, { clearRect: gclear })
+    const band = vi.spyOn(render, 'redrawBand')
+    const clears = vi.spyOn(render, 'clearLayers')
+    const segs = s.g.segs
+    const edge = (x: number, y: number) => Math.min(x, y, s.w - x, s.h - y)
+    let prev = Infinity, bands = 0, fogs = 0
+    while (s.cycle.phase === 'thaw') {
+      const n0 = band.mock.calls.length, r0 = frect.mock.calls.length, g0 = gclear.mock.calls.length
+      frost.frame(s, ctx, 0, 50)
+      if (band.mock.calls.length === n0) continue
+      if (frect.mock.calls.length === r0) continue // front past the centre: nothing to clear yet
+      bands++
+      const [, , , front, idx] = band.mock.calls.at(-1)!
+      const picked = new Set(idx)
+      const [px, py, rw, rh] = frect.mock.calls.at(-1)!.map((v: number) => v / s.dpr)
+      expect(fclear).toHaveBeenCalled()
+      for (let i = 0; i < s.g.segN; i++) {
+        const o = i * STRIDE, key = segs[o + 5]
+        const inRect = (x: number, y: number) => x >= px && y >= py && x <= px + rw && y <= py + rh
+        const touches = inRect(segs[o], segs[o + 1]) || inRect(segs[o + 2], segs[o + 3])
+        if (key < front && touches) expect(picked.has(i)).toBe(true) // kept ice in the cleared rect is restroked
+        if (key >= front) expect(picked.has(i)).toBe(false)
+        if (key >= front && key < prev && px > 0) { // px 0: the clip is the whole canvas
+          // ice thawing now lies wholly inside the cleared rect, its stroke's half-width and all
+          const half = render.WIDTH[segs[o + 4]] / 2
+          expect(Math.min(edge(segs[o], segs[o + 1]), edge(segs[o + 2], segs[o + 3])) - half).toBeGreaterThanOrEqual(px - 1e-6)
+        }
+      }
+      prev = front
+      if (s.w - 2 * front <= 0 || s.h - 2 * front <= 0) continue // the fog's own rect is still empty
+      fogs++
+      expect(gclear.mock.calls.length).toBe(g0 + 1)
+      const g = gclear.mock.calls.at(-1)!
+      expect(g[0]).toBeCloseTo(front, 6) // the fog is erased from the front inward, not all at once
+      expect(g[2]).toBeCloseTo(s.w - 2 * front, 6)
+    }
+    expect(bands).toBeGreaterThan(20)
+    expect(fogs).toBeGreaterThan(10)
+    expect(s.cycle.phase).toBe('clear')
+    expect(clears).toHaveBeenCalledTimes(1) // the end of the thaw empties the pane
   })
 })

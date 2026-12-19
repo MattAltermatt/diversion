@@ -20,8 +20,9 @@ export const frostSchema = z.object({
             help: 'How densely side-branches feather each stem.' }),
   cap: z.number().min(0.3).max(0.95).default(0.8)
     .meta({ ui: 'slider', min: 0.3, max: 0.95, step: 0.01, label: 'Coverage limit',
-            help: 'The most of the pane the frost may cover. Frost usually stops a little before it. '
-                + 'Changes apply from the next night.' }),
+            help: 'No new stems start once the frost covers this much of the pane. Plumes usually '
+                + 'finish well below it on their own; Needles fill closer to it. Lowering it takes '
+                + 'effect at once.' }),
   aniso: z.number().min(0).max(1).default(0.5)
     .meta({ ui: 'slider', min: 0, max: 1, step: 0.05, label: 'Crystal pull',
             showWhen: { field: 'shape', equals: 'Plumes' },
@@ -41,7 +42,7 @@ export const frostSchema = z.object({
 
   // ─── Color ────────────────────────────────────────────────────────────────
   colors: z.object({
-    frost: hex6.default('#e8f4ff').meta({ ui: 'color', label: 'Ice' }),
+    frost: hex6.default('#e8f4ff').meta({ ui: 'color', label: 'Colour' }),
   }).default({ frost: '#e8f4ff' })
     .meta({ section: 'Color', ui: 'group', label: 'Ice' }),
   fog: z.number().min(0).max(2).default(1)
