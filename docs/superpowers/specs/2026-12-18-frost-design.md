@@ -55,6 +55,12 @@ The frost layer is redrawn from the surviving segments at ≤ 20 Hz.
 **Size scaling.** Stem lengths scale by `min(W,H)/900`, so a gallery tile is a small window, not
 a cropped one.
 
+> **Amended 2026-12-18 by plan Revision 1** (`docs/superpowers/plans/2026-12-18-frost.md`):
+> segments are emitted per 1.5 px of travel (the probe emitted per call, ~0.2 px); the fog keeps
+> the probe's per-stroke mechanism stroked once per fixed tick (item 2 below is superseded);
+> segments store their family; an aspect change > 15% starts a new night; growth also ends on a
+> stall; "coverage never exceeds cap" is not a property of the sim and is not tested.
+
 ## Changes from the probe (mechanism, not look)
 
 1. **Fixed timestep.** The probe advanced by each frame's `dt`, so the same seed grew a different
