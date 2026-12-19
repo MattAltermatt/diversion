@@ -148,6 +148,12 @@ export function makeTip(
   }
 }
 
+/** How far stems from the frame reach in: the Frost depth slider's visible half (the `cap` field). 1 at the default 0.8,
+ * so the default pane is unchanged; 0.5 leaves a rim, 0.95 sends fronds deep into the glass. */
+export function reach(p: GrowthParams): number {
+  return Math.pow(p.cap / 0.8, 1.6)
+}
+
 function spawnEdge(g: Growth, p: GrowthParams): void {
   const rnd = g.rnd
   const side = (rnd() * 4) | 0
@@ -161,7 +167,7 @@ function spawnEdge(g: Growth, p: GrowthParams): void {
   const phi = rnd() * HEX
   let ang = Math.atan2(ny, nx) + (rnd() - 0.5) * 1.6
   if (p.shape === 'Needles') ang = nearestHex(ang, phi)
-  const len = (140 + rnd() * 360) * scale(g)
+  const len = (140 + rnd() * 360) * scale(g) * reach(p)
   g.tips.push(makeTip(g, p, x, y, ang, len, 0, phi))
   g.spawned++
 }

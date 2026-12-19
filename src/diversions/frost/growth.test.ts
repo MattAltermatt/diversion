@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  createGrowth, coverage, edgeDist, FINE, makeTip, NEEDLE_BRANCH_MAX, remap, STEP, STRIDE, tick,
+  createGrowth, coverage, edgeDist, FINE, makeTip, NEEDLE_BRANCH_MAX, reach, remap, STEP, STRIDE, tick,
   type Growth, type GrowthParams, type Tip,
 } from './growth'
 
@@ -72,8 +72,11 @@ describe('frost growth', () => {
   })
 
   it('never spawns on a tick that began at or above the coverage limit', () => {
+    // grow at the default until past 0.3, then lower the limit mid-night (short stems at 0.3 would
+    // never reach it on their own, which would make this vacuous)
+    const g = createGrowth(800, 600, 4, 1, PLUMES)
+    while (coverage(g) < 0.32 && !g.done) tick(g, PLUMES)
     const p = { ...PLUMES, cap: 0.3 }
-    const g = createGrowth(800, 600, 4, 1, p)
     let atCap = 0
     for (let i = 0; i < 20000 && !g.done; i++) {
       const cov = coverage(g)
@@ -240,5 +243,26 @@ describe('needle branchiness cap', () => {
     expect(at({ ...NEEDLES, branch: 2 })).toBe(at({ ...NEEDLES, branch: NEEDLE_BRANCH_MAX }))
     expect(at({ ...NEEDLES, branch: 1.2 })).not.toBe(at({ ...NEEDLES, branch: NEEDLE_BRANCH_MAX }))
     expect(at({ ...PLUMES, branch: 2 })).not.toBe(at({ ...PLUMES, branch: NEEDLE_BRANCH_MAX }))
+  })
+})
+
+describe('frost depth', () => {
+  it('leaves the default pane alone and keeps the frost to a rim when lowered', () => {
+    expect(reach({ ...PLUMES, cap: 0.8 })).toBe(1)
+    // how far in the frost reaches: the 95th-percentile depth of segment ends (specks off, so
+    // every stem comes from the frame)
+    const depth = (cap: number) => {
+      const p = { ...PLUMES, cap, specks: 0 }
+      const g = createGrowth(800, 600, 7, 1, p)
+      for (let i = 0; i < 40000 && !g.done; i++) tick(g, p)
+      const d: number[] = []
+      for (let k = 0; k < g.segN; k++) d.push(edgeDist(g, g.segs[k * STRIDE + 2], g.segs[k * STRIDE + 3]))
+      d.sort((a, b) => a - b)
+      return d[Math.floor(d.length * 0.95)]
+    }
+    // measured 83 vs 196 px; with stem length unscaled (reach = 1) the low end reads 150. The top
+    // end is not asserted: on a small pane long fronds meet other ice first, so it adds fullness
+    // (cover 0.49 -> 0.55 at 1728x1080), not depth
+    expect(depth(0.45)).toBeLessThan(depth(0.8) * 0.6)
   })
 })

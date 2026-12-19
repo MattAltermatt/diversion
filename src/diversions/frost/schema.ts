@@ -19,10 +19,9 @@ export const frostSchema = z.object({
     .meta({ ui: 'slider', min: 0.3, max: 2, step: 0.05, label: 'Branchiness',
             help: 'How densely side-branches feather each stem. Needles stop adding branches past 1.3.' }),
   cap: z.number().min(0.3).max(0.95).default(0.8)
-    .meta({ ui: 'slider', min: 0.3, max: 0.95, step: 0.01, label: 'Coverage limit',
-            help: 'No new stems start once the frost covers this much of the pane. Plumes usually '
-                + 'finish well below it on their own; Needles fill closer to it. Lowering it takes '
-                + 'effect at once.' }),
+    .meta({ ui: 'slider', min: 0.3, max: 0.95, step: 0.01, label: 'Frost depth',
+            help: 'How far the frost reaches in from the frame: low leaves a thin rim of fronds, high '
+                + 'sends long ones toward the middle. It also caps how much of the pane may be covered.' }),
   aniso: z.number().min(0).max(1).default(0.5)
     .meta({ ui: 'slider', min: 0, max: 1, step: 0.05, label: 'Crystal pull',
             showWhen: { field: 'shape', equals: 'Plumes' },
