@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Agate — probe</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #hud { position: fixed; left: 8px; bottom: 8px; color: #aaa; font: 12px ui-monospace, monospace;
+         background: rgba(0,0,0,.55); padding: 4px 8px; border-radius: 4px; white-space: pre; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"></div>
+<script>
+/*
+  Agate probe (#343). A polished slice of a stone: an irregular cavity inside a rind of
+  host rock, filled band after band from the wall inward. Bands are level sets of the
+  cavity's distance field (exact EDT, so the corners stay sharp like fortification agate),
+  warped by a coherent low-frequency noise so they wobble together, with a band table whose
+  thickness and colour random-walk inside one colour family. "Eyes" are point sources
+  smooth-min'd into the field, so the bands bulge round them. The last of the depth becomes
+  druzy quartz (Worley facets) with glints. Hold, fade, new stone.
+
+  URL params (all optional):
+    palette=cycle|blue|carnelian|moss|fort|botswana   cycle: each stone draws its own family
+    ground=velvet|slate
+    speed=1        fill speed multiplier
+    bands=1        band thickness multiplier
+    wobble=1       how much the bands wander together
+    eyes=2         average number of eyes per stone
+    quartz=1       0: solid to the centre; 1: a druzy quartz core when there is room
+    seed=N, warp=N (fast-forward N s), hud=0
+*/
+const P = new URLSearchParams(location.search)
+const num = (k, d) => (P.has(k) ? +P.get(k) : d)
+const cfg = {
+  palette: P.get('palette') || 'cycle',
+  ground: P.get('ground') || 'velvet',
+  speed: num('speed', 1), bands: num('bands', 1), wobble: num('wobble', 1),
+  eyes: num('eyes', 2), quartz: num('quartz', 1),
+  seed: P.has('seed') ? +P.get('seed') : (Math.random() * 1e9) | 0,
+  hud: P.get('hud') !== '0',
+}
+const FAMILIES = {
+  blue:      ['#eef3fa', '#b7cbe6', '#86a3cf', '#d3dbeb', '#6e7fae', '#f8f9fc', '#9aa9c9'],
+  carnelian: ['#fbefe2', '#f2c49b', '#e8935a', '#c9572e', '#9e2f1f', '#f6dcc0', '#7a2418'],
+  moss:      ['#eef0e8', '#c4cfb8', '#9db38e', '#6b8a5f', '#3e5a3c', '#dfe6d8', '#a7ad9a'],
+  fort:      ['#ece7df', '#a29b95', '#5a4f4a', '#b9584a', '#d8cfc2', '#2f2a2a', '#8a6a52'],
+  botswana:  ['#fbf3ee', '#e7c3b4', '#c9a9a6', '#8e7a80', '#f3e2dc', '#6f6470', '#d9b7a3'],
+}
+const FAMILY_NAMES = Object.keys(FAMILIES)
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+function hash2(x, y, s) {
+  let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(s, 1442695041)
+  h = Math.imul(h ^ (h >>> 13), 1274126177)
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296
+}
+function vnoise(x, y, s) {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf)
+  const a = hash2(xi, yi, s), b = hash2(xi + 1, yi, s), c = hash2(xi, yi + 1, s), d = hash2(xi + 1, yi + 1, s)
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v
+}
+function fbm(x, y, s) { return (vnoise(x, y, s) * 0.57 + vnoise(x * 2.03, y * 2.03, s + 7) * 0.29 + vnoise(x * 4.1, y * 4.1, s + 13) * 0.14) * 2 - 1 }
+const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]
+
+// 1-D squared-distance transform (Felzenszwalb & Huttenlocher)
+function edt1d(f, n, d, v, z) {
+  let k = 0; v[0] = 0; z[0] = -Infinity; z[1] = Infinity
+  for (let q = 1; q < n; q++) {
+    let s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k])
+    while (s <= z[k]) { k--; s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]) }
+    k++; v[k] = q; z[k] = s; z[k + 1] = Infinity
+  }
+  k = 0
+  for (let q = 0; q < n; q++) { while (z[k + 1] < q) k++; d[q] = (q - v[k]) * (q - v[k]) + f[v[k]] }
+}
+function edt(mask, w, h) {   // distance from each mask pixel to the nearest non-mask pixel
+  const INF = 1e20, g = new Float64Array(w * h), n = Math.max(w, h)
+  const f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1)
+  for (let i = 0; i < w * h; i++) g[i] = mask[i] ? INF : 0
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) f[y] = g[y * w + x]
+    edt1d(f, h, d, v, z)
+    for (let y = 0; y < h; y++) g[y * w + x] = d[y]
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) f[x] = g[y * w + x]
+    edt1d(f, w, d, v, z)
+    for (let x = 0; x < w; x++) g[y * w + x] = Math.sqrt(d[x])
+  }
+  return g
+}
+
+const cv = document.getElementById('c'), ctx = cv.getContext('2d'), hud = document.getElementById('hud')
+let W, H, S, gw, gh, img, buf, layer, lctx
+let stone, phase, phaseT, cursor, rnd, stoneN = 0, glints = []
+
+function resize() {
+  const dpr = Math.min(devicePixelRatio || 1, 2)
+  W = innerWidth; H = innerHeight
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr)
+  S = W * H > 1.7e6 ? 1.5 : 1          // grid pixel in CSS px
+  gw = Math.ceil(W / S); gh = Math.ceil(H / S)
+  layer = document.createElement('canvas'); layer.width = gw; layer.height = gh
+  lctx = layer.getContext('2d')
+  img = lctx.createImageData(gw, gh); buf = img.data
+  newStone()
+}
+
+function newStone() {
+  stoneN++
+  rnd = mulberry32(cfg.seed + stoneN * 104729)
+  const famName = cfg.palette === 'cycle' ? FAMILY_NAMES[(rnd() * FAMILY_NAMES.length) | 0] : cfg.palette
+  const fam = (FAMILIES[famName] || FAMILIES.blue).map(hex)
+  const ns = (rnd() * 1e6) | 0
+  const cx = gw / 2 + (rnd() - 0.5) * gw * 0.05, cy = gh / 2 + (rnd() - 0.5) * gh * 0.05
+  const R = Math.min(gw, gh) * 0.43
+  const rot = rnd() * Math.PI, ax = 0.85 + rnd() * 0.35, ay = 1 / ax
+  // outer edge and cavity wall as polar functions: a few low harmonics each
+  const harm = (amp) => Array.from({ length: 5 }, (_, i) => ({ k: i + 2, a: amp * (rnd() - 0.5) / (i + 1), p: rnd() * 6.283 }))
+  const outerH = harm(0.12), cavH = harm(0.42)
+  const rind = 0.12 + rnd() * 0.08
+  const polar = (hs, th) => { let r = 1; for (const h of hs) r += h.a * Math.cos(h.k * th + h.p); return r }
+
+  const N = gw * gh
+  const inSlice = new Uint8Array(N), inCav = new Uint8Array(N), rr = new Float32Array(N)
+  const cr = Math.cos(rot), sr = Math.sin(rot)
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    const dx = x - cx, dy = y - cy
+    const u = (dx * cr + dy * sr) / ax, v = (-dx * sr + dy * cr) / ay
+    const th = Math.atan2(v, u), r = Math.hypot(u, v) / R
+    const i = y * gw + x
+    const ro = polar(outerH, th) + fbm(x * 0.03, y * 0.03, ns) * 0.015
+    const rc = (1 - rind) * polar(cavH, th) * 0.92
+    rr[i] = r / rc
+    if (r < ro) inSlice[i] = 1
+    if (r < Math.min(rc, ro - 0.04)) inCav[i] = 1
+  }
+  const D = edt(inCav, gw, gh)
+
+  // eyes: point sources a little inside the wall, smooth-min'd into the field
+  const eyes = []
+  const wantEyes = Math.round(cfg.eyes * (0.4 + rnd() * 1.2))
+  for (let tries = 0; eyes.length < wantEyes && tries < 400; tries++) {
+    const i = (rnd() * N) | 0
+    if (inCav[i] && D[i] > 6 && D[i] < 14) eyes.push({ x: i % gw, y: (i / gw) | 0, r: 4 + rnd() * 10 })
+  }
+  // warped depth key per cavity pixel
+  const key = new Float32Array(N).fill(-1), ckey = new Float32Array(N)
+  let maxK = 0
+  const wob = 7 * cfg.wobble, k = 8
+  for (let i = 0; i < N; i++) {
+    if (!inCav[i]) continue
+    const x = i % gw, y = (i / gw) | 0
+    let d = D[i]
+    for (const e of eyes) {
+      const de = Math.hypot(x - e.x, y - e.y) - e.r
+      const hh = Math.max(k - Math.abs(d - de), 0) / k
+      d = Math.min(d, de) - hh * hh * k * 0.25
+    }
+    const w = wob * fbm(x * 0.012, y * 0.012, ns + 99) * Math.min(1, D[i] / 24)
+    ckey[i] = Math.max(0, Math.abs(d) + w)   // an eye's core reads as rings, not a blob
+    key[i] = Math.max(0, d + w)
+    if (key[i] > maxK) maxK = key[i]
+  }
+
+  // band table along depth: thickness and colour both random-walk inside the family
+  const RES = 4, table = new Float32Array(Math.ceil((maxK + 2) * RES) * 3)
+  let depth = 0, ci = (rnd() * fam.length) | 0, light = 1
+  const quartzAt = cfg.quartz && rnd() < 0.85 ? maxK * (0.7 + rnd() * 0.18) : Infinity
+  while (depth < maxK + 2) {
+    const thin = rnd() < 0.55
+    const th = (thin ? 1 + rnd() * 3 : 4 + rnd() * 12) * cfg.bands
+    if (rnd() < 0.5) ci = (ci + (rnd() < 0.5 ? 1 : fam.length - 1)) % fam.length
+    light = thin ? (light > 1 ? 0.82 : 1.1) : 0.86 + rnd() * 0.2
+    // a thin lamina is often milky white chalcedony, laid between the coloured bands
+    const c = thin && rnd() < 0.18 ? [246, 244, 240] : fam[ci]
+    const grad = (rnd() - 0.5) * 0.3
+    const end = Math.min(maxK + 2, depth + th)
+    for (let q = Math.floor(depth * RES); q < end * RES; q++) {
+      const dd = q / RES, frac = (dd - depth) / th
+      const stri = 1 + 0.04 * Math.sin(dd * 4.8)          // fine laminae inside a band
+      const clear = 1 - 0.2 * Math.min(1, dd / maxK)      // inner bands a touch more translucent
+      const shade = light * stri * clear * (1 + grad * (frac - 0.5))
+      for (let j = 0; j < 3; j++) table[q * 3 + j] = Math.min(255, c[j] * shade)
+    }
+    depth = end
+  }
+
+  {  // soften band edges a little (a 0.75 px blend), so the polish reads as stone, not vector
+    const t2 = table.slice(), L = table.length / 3
+    for (let q = 0; q < L; q++) for (let j = 0; j < 3; j++) {
+      let a = 0, n = 0
+      for (let o = -3; o <= 3; o++) { const r = q + o; if (r >= 0 && r < L) { a += t2[r * 3 + j]; n++ } }
+      table[q * 3 + j] = a / n
+    }
+  }
+  // paint the ground, the rind and the empty cavity
+  const velvet = cfg.ground === 'velvet'
+  const rock = fam.length ? [58, 50, 46] : [0, 0, 0]
+  for (let i = 0; i < N; i++) {
+    const x = i % gw, y = (i / gw) | 0, o = i * 4
+    let r, g, b
+    if (!inSlice[i]) {
+      const n = hash2(x, y, 5) * 6
+      // a soft shadow under the slice
+      const sh = rr[i] < 1 ? 1 : 0
+      if (velvet) { r = 12 + n; g = 10 + n; b = 16 + n } else { r = 34 + n; g = 37 + n; b = 42 + n }
+      void sh
+    } else if (!inCav[i]) {
+      const n = fbm(x * 0.08, y * 0.08, ns + 3) * 18 + hash2(x, y, 9) * 10
+      const crust = rr[i] < 1.04 ? 1 : 0
+      r = rock[0] + n + crust * 120; g = rock[1] + n + crust * 112; b = rock[2] + n + crust * 104
+    } else {
+      const v = 10 + Math.min(1, D[i] / 90) * 12
+      r = v; g = v * 0.95; b = v * 1.08
+    }
+    buf[o] = r; buf[o + 1] = g; buf[o + 2] = b; buf[o + 3] = 255
+  }
+
+  // fill order: counting sort of cavity pixels by depth key (1/4 px buckets)
+  const nb = Math.ceil((maxK + 1) * 4) + 1, count = new Uint32Array(nb + 1)
+  let M = 0
+  for (let i = 0; i < N; i++) if (inCav[i]) { count[((key[i] * 4) | 0) + 1]++; M++ }
+  for (let b = 0; b < nb; b++) count[b + 1] += count[b]
+  const order = new Uint32Array(M)
+  for (let i = 0; i < N; i++) if (inCav[i]) order[count[(key[i] * 4) | 0]++] = i
+
+  stone = { fam: famName, famRGB: fam, key, ckey, maxK, table, RES, quartzAt, order, M, ns, eyes: eyes.length, quartzPix: [] }
+  cursor = 0; phase = 'fill'; phaseT = 0; glints = []
+  lctx.putImageData(img, 0, 0)
+}
+
+function quartzColor(i) {
+  const x = i % gw, y = (i / gw) | 0
+  const depthIn = Math.min(1, (stone.key[i] - stone.quartzAt) / Math.max(1, stone.maxK - stone.quartzAt))
+  const cell = 7                      // one lattice per stone: a per-pixel size scrambles the cells
+  const gx = Math.floor(x / cell), gy = Math.floor(y / cell)
+  let f1 = 1e9, f2 = 1e9, id = 0, sx = 0, sy = 0
+  for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+    const cx = gx + ox, cy = gy + oy
+    const px = (cx + hash2(cx, cy, 31)) * cell, py = (cy + hash2(cx, cy, 37)) * cell
+    const d = (x - px) * (x - px) + (y - py) * (y - py)
+    if (d < f1) { f2 = f1; f1 = d; id = cx * 7919 + cy; sx = px; sy = py } else if (d < f2) f2 = d
+  }
+  // each crystal is a little pyramid: its four faces catch the light differently
+  const fx = x - sx, fy = y - sy
+  const face = Math.abs(fx) > Math.abs(fy) ? (fx > 0 ? 0.62 : 1.05) : (fy > 0 ? 0.5 : 1.15)
+  const facet = (0.75 + 0.35 * hash2(id, 3, stone.ns)) * face
+  const edge = Math.min(1, (Math.sqrt(f2) - Math.sqrt(f1)) / 1.2)
+  const tint = stone.famRGB[1]
+  const s = facet * (0.45 + 0.55 * edge) * (0.85 + 0.25 * depthIn)
+  return [ Math.min(255, (225 * 0.7 + tint[0] * 0.3) * s), Math.min(255, (225 * 0.7 + tint[1] * 0.3) * s), Math.min(255, (238 * 0.7 + tint[2] * 0.3) * s) ]
+}
+
+function deposit(front) {
+  const { key, ckey, table, RES, order, quartzAt } = stone
+  let changed = false
+  while (cursor < stone.M && key[order[cursor]] <= front) {
+    const i = order[cursor++], o = i * 4, kk = key[i]
+    if (kk >= quartzAt) {
+      const c = quartzColor(i); buf[o] = c[0]; buf[o + 1] = c[1]; buf[o + 2] = c[2]
+      if ((i & 31) === 0) stone.quartzPix.push(i)
+    } else {
+      const q = ((ckey[i] * RES) | 0) * 3
+      const n = 1 + (hash2(i, 1, 77) - 0.5) * 0.05     // a whisper of grain
+      buf[o] = table[q] * n; buf[o + 1] = table[q + 1] * n; buf[o + 2] = table[q + 2] * n
+    }
+    changed = true
+  }
+  if (changed) lctx.putImageData(img, 0, 0)
+}
+
+let last = performance.now(), fps = 60, fade = 0
+const FILL = 160
+function step(dt) {
+  phaseT += dt
+  if (phase === 'fill') {
+    const p = Math.min(1, phaseT * cfg.speed / FILL)
+    deposit(stone.maxK * p + 0.5)
+    if (p >= 1) { phase = 'hold'; phaseT = 0 }
+  } else if (phase === 'hold') {
+    if (phaseT > 30) { phase = 'fade'; phaseT = 0 }
+  } else if (phase === 'fade') {
+    fade = Math.min(1, phaseT / 4)
+    if (fade >= 1) { fade = 0; newStone() }
+  }
+}
+
+function draw(dt) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.imageSmoothingEnabled = true
+  ctx.drawImage(layer, 0, 0, cv.width, cv.height)
+  const sx = cv.width / gw
+  // polish: a broad soft sheen across the slice
+  const g = ctx.createLinearGradient(0, 0, cv.width, cv.height)
+  g.addColorStop(0.25, 'rgba(255,255,255,0)'); g.addColorStop(0.45, 'rgba(255,255,255,0.05)'); g.addColorStop(0.6, 'rgba(255,255,255,0)')
+  ctx.fillStyle = g; ctx.fillRect(0, 0, cv.width, cv.height)
+  // glints in the quartz
+  const qp = stone.quartzPix
+  if (qp.length && glints.length < 14 && Math.random() < dt * 6) glints.push({ i: qp[(Math.random() * qp.length) | 0], t: 0, life: 1 + Math.random() * 1.5 })
+  ctx.globalCompositeOperation = 'lighter'
+  for (const gl of glints) {
+    gl.t += dt
+    const a = Math.sin(Math.PI * Math.min(1, gl.t / gl.life))
+    const x = ((gl.i % gw) + 0.5) * sx, y = (((gl.i / gw) | 0) + 0.5) * sx, L = 7 * sx * a
+    ctx.strokeStyle = `rgba(255,255,255,${0.8 * a})`; ctx.lineWidth = sx * 0.7
+    ctx.beginPath(); ctx.moveTo(x - L, y); ctx.lineTo(x + L, y); ctx.moveTo(x, y - L); ctx.lineTo(x, y + L); ctx.stroke()
+    const rg = ctx.createRadialGradient(x, y, 0, x, y, 3 * sx)
+    rg.addColorStop(0, `rgba(255,255,255,${0.7 * a})`); rg.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = rg; ctx.fillRect(x - 3 * sx, y - 3 * sx, 6 * sx, 6 * sx)
+  }
+  glints = glints.filter((gl) => gl.t < gl.life)
+  ctx.globalCompositeOperation = 'source-over'
+  if (fade > 0) { ctx.fillStyle = `rgba(0,0,0,${fade})`; ctx.fillRect(0, 0, cv.width, cv.height) }
+}
+
+function tick(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now
+  fps += (1 / Math.max(dt, 1e-3) - fps) * 0.05
+  step(dt); draw(dt)
+  if (cfg.hud) hud.textContent = `seed ${cfg.seed}  ${stone.fam}  eyes ${stone.eyes}  ${phase} ${phaseT.toFixed(0)}s  ${((cursor / stone.M) * 100).toFixed(0)}%  ${fps.toFixed(0)} fps`
+  requestAnimationFrame(tick)
+}
+
+hud.style.display = cfg.hud ? '' : 'none'
+addEventListener('resize', resize)
+resize()
+for (let s = 0; s < num('warp', 0) * 10; s++) step(0.1)
+requestAnimationFrame((n) => { last = n; requestAnimationFrame(tick) })
+</script>
+</body>
+</html>
