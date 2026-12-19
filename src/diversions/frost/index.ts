@@ -41,6 +41,8 @@ export interface FrostState {
   sinceRedraw: number
   /** Ice colour changed: restroke the whole store at the next frame (once, however many edits). */
   recolor: boolean
+  /** Reduced motion and a growth edit: grow the held pane again at the next frame (once per drag frame). */
+  regrow: boolean
 }
 
 const growthParams = (c: FrostConfig): GrowthParams => ({
@@ -72,7 +74,7 @@ function newWorld(cfg: FrostConfig, w: number, h: number, night: number): FrostS
     g: createGrowth(w, h, cfg.seed, night, growthParams(cfg)),
     cycle: { phase: 'grow', t: 0, p: 0, night },
     frozen: false,
-    accUs: 0, ticks: 0, aspect0: w / h, pending: null, buckets: null, sinceRedraw: 0, recolor: false,
+    accUs: 0, ticks: 0, aspect0: w / h, pending: null, buckets: null, sinceRedraw: 0, recolor: false, regrow: false,
   }
   bake(s)
   return s
@@ -170,6 +172,13 @@ const frost = defineDiversion<typeof frostSchema, FrostState, '2d'>({
       n++
     }
     if (s.accUs >= TICK_US) s.accUs %= TICK_US // a long hitch: drop the excess rather than catch up
+    if (s.regrow) {
+      s.regrow = false
+      s.recolor = false
+      s.g = createGrowth(s.w, s.h, s.cfg.seed, s.cycle.night, growthParams(s.cfg))
+      clearLayers(s.L)
+      preGrow(s)
+    }
     if (s.recolor) {
       redrawAll(s.L, s.g, s.cfg.colors.frost, frontNow(s))
       s.recolor = false
@@ -198,8 +207,9 @@ const frost = defineDiversion<typeof frostSchema, FrostState, '2d'>({
     // reduced motion shows one pre-grown pane: a growth edit has to grow it again
     // (not speed: it sets the pace, and the pre-grow always runs at speed 1)
     const shape = (c: FrostConfig) => JSON.stringify({ ...growthParams(c), speed: 0 })
-    if (s.frozen && shape(config) !== shape(prev)) return false
+    const regrow = s.frozen && shape(config) !== shape(prev)
     s.cfg = config
+    if (regrow) s.regrow = true // a slider drag fires per input event: regrow once, in frame
     if (config.palette.length !== prev.palette.length || config.lights !== prev.lights) {
       s.lights = layoutLights(config.seed, s.w, s.h, config.palette.length, config.lights)
     }

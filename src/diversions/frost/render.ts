@@ -27,6 +27,9 @@ export interface Layers {
   fogSoft: HTMLCanvasElement
   sctx: CanvasRenderingContext2D
   backdrop: HTMLCanvasElement
+  /** Half the fog layer's size: the blur where ctx.filter is missing (Safari), by bilinear down/up. */
+  fogTiny: HTMLCanvasElement
+  tctx: CanvasRenderingContext2D
   /** The fog layer changed since its last blur: composite re-blurs only then. */
   fogDirty: boolean
 }
@@ -44,12 +47,14 @@ export function createLayers(w: number, h: number, dpr: number): Layers {
   const frost = canvas(Math.floor(w * dpr), Math.floor(h * dpr))
   const fog = canvas(Math.ceil(w * FOG_SCALE), Math.ceil(h * FOG_SCALE))
   const fogSoft = canvas(fog.width, fog.height)
+  const fogTiny = canvas(Math.ceil(fog.width / 2), Math.ceil(fog.height / 2))
   return {
     dpr, w, h,
     frost, fctx: ctx2d(frost),
     fog, gctx: ctx2d(fog),
     fogSoft, sctx: ctx2d(fogSoft),
     backdrop: canvas(frost.width, frost.height),
+    fogTiny, tctx: ctx2d(fogTiny),
     fogDirty: true,
   }
 }
@@ -181,7 +186,7 @@ export function clearLayers(L: Layers): void {
 
 /** Drop the layers' backing stores now rather than at the next GC (~60 MB at 4K). */
 export function releaseLayers(L: Layers): void {
-  for (const c of [L.frost, L.fog, L.fogSoft, L.backdrop]) { c.width = 0; c.height = 0 }
+  for (const c of [L.frost, L.fog, L.fogSoft, L.fogTiny, L.backdrop]) { c.width = 0; c.height = 0 }
 }
 
 export function composite(ctx: CanvasRenderingContext2D, L: Layers, fog: number): void {
@@ -206,6 +211,18 @@ export function composite(ctx: CanvasRenderingContext2D, L: Layers, fog: number)
       L.fogDirty = false
     }
     src = L.fogSoft
+  } else {
+    // no ctx.filter (Safari): halve it with smoothing, and the upscale below softens the rest
+    if (L.fogDirty) {
+      L.tctx.setTransform(1, 0, 0, 1, 0, 0)
+      L.tctx.globalAlpha = 1
+      L.tctx.globalCompositeOperation = 'source-over'
+      L.tctx.imageSmoothingEnabled = true
+      L.tctx.clearRect(0, 0, L.fogTiny.width, L.fogTiny.height)
+      L.tctx.drawImage(L.fog, 0, 0, L.fogTiny.width, L.fogTiny.height)
+      L.fogDirty = false
+    }
+    src = L.fogTiny
   }
   if (fog > 0) {
     ctx.globalAlpha = Math.min(1, fog)

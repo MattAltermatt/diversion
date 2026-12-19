@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { make2DContext, type Mock2DContext } from '../../test-setup'
 import { createGrowth, STRIDE, tick, type Growth, type GrowthParams } from './growth'
-import { composite, createLayers, drawFresh, eraseFog, redrawAll, strokeFog, type Layers } from './render'
+import { clearLayers, composite, createLayers, drawFresh, eraseFog, redrawAll, strokeFog, type Layers } from './render'
 import { thawFront } from './cycle'
 
 const P: GrowthParams = { shape: 'Plumes', speed: 1, branch: 1, cap: 0.8, aniso: 0.5, specks: 5 }
@@ -114,5 +114,29 @@ describe('frost render', () => {
     eraseFog(L, 20)
     composite(ctx, L, 1)
     expect(blurs()).toBe(3)
+    clearLayers(L) // an emptied fog must not keep showing its last blurred copy
+    composite(ctx, L, 1)
+    expect(blurs()).toBe(4)
+  })
+
+  it('without ctx.filter (Safari) the fog is still softened, through the half-size layer', () => {
+    const { g, L } = setup(60)
+    const tiny = L.tctx as unknown as Mock2DContext
+    const log: unknown[] = []
+    const base = make2DContext()
+    const ctx = new Proxy(base, {
+      get(t, k) {
+        const v = (t as unknown as Record<string, unknown>)[k as string]
+        if (k === 'drawImage') return (...a: unknown[]) => { log.push(a[0]); return (v as (...x: unknown[]) => unknown)(...a) }
+        return v
+      },
+    }) as unknown as CanvasRenderingContext2D
+    strokeFog(L, g, ICE)
+    composite(ctx, L, 1)
+    expect(tiny.calls.filter((c) => c === 'drawImage')).toHaveLength(1)
+    expect(log).toContain(L.fogTiny) // the softened copy is what reaches the screen
+    expect(log).not.toContain(L.fog)
+    composite(ctx, L, 1)
+    expect(tiny.calls.filter((c) => c === 'drawImage')).toHaveLength(1) // and only re-made on change
   })
 })

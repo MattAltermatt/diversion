@@ -226,7 +226,7 @@ describe('speed', () => {
 })
 
 describe('slow speed', () => {
-  it('a quarter-speed night is not cut off by a speed-1 clock', () => {
+  it('the backstops scale with speed: a quarter-speed night outlives a speed-1 clock', () => {
     const p = { ...PLUMES, speed: 0.25 }
     const g = run(createGrowth(800, 600, 7, 1, p), p, 490 * 60) // past END_AFTER in sim seconds
     expect(g.done).toBe(false)

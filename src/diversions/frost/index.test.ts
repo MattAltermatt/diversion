@@ -144,13 +144,26 @@ describe('frost wiring', () => {
     expect(fnv(slow)).toBe(fnv(fast))
   })
 
-  it('reduced motion regrows on a growth edit, but not on a speed or colour edit', () => {
+  it('reduced motion regrows once per frame on a growth edit, and not on a speed or colour edit', () => {
     harness.reducedMotion = true
-    const { s } = boot(cfg(), { width: 400, height: 300 })
-    expect(frost.update!(s, { ...s.cfg, branch: 1.5 }, SIZE)).toBeFalsy()
-    expect(frost.update!(s, { ...s.cfg, specks: 2 }, SIZE)).toBeFalsy()
+    const { s, ctx } = boot(cfg(), { width: 400, height: 300 })
+    const was = fnv(s)
+    const t0 = s.ticks
     expect(frost.update!(s, { ...s.cfg, speed: 2 }, SIZE)).toBe(true)
     expect(frost.update!(s, { ...s.cfg, colors: { frost: '#ffffff' } }, SIZE)).toBe(true)
+    frost.frame(s, ctx, 0, 0)
+    expect(s.ticks).toBe(t0) // no regrow
+    for (const b of [1.2, 1.4, 1.5]) expect(frost.update!(s, { ...s.cfg, branch: b }, SIZE)).toBe(true)
+    expect(frost.update!(s, { ...s.cfg, specks: 2 }, SIZE)).toBe(true)
+    expect(s.ticks).toBe(t0) // nothing grows inside update
+    frost.frame(s, ctx, 0, 0)
+    expect(s.g.done).toBe(true)
+    expect(fnv(s)).not.toBe(was)
+    const once = s.ticks
+    frost.frame(s, ctx, 0, 0)
+    expect(s.ticks).toBe(once) // and only once
+    const fresh = boot(frostSchema.parse({ seed: 3, branch: 1.5, specks: 2 }), { width: 400, height: 300 }).s
+    expect(fnv(s)).toBe(fnv(fresh)) // the same pane a fresh load with those values grows
   })
 
   it('re-bakes the backdrop for a palette, scene or ground change, and only then', () => {
@@ -174,6 +187,21 @@ describe('frost wiring', () => {
     expect(s.cycle.night).toBe(2)
     expect(s.g.ticks).toBe(300)
     expect(fnv(s)).not.toBe(night1)
+  })
+
+  it('rebuilds the layers when only the device pixel ratio changes', () => {
+    const { s, ctx } = boot()
+    const was = window.devicePixelRatio
+    const next = s.dpr === 2 ? 1 : 2
+    Object.defineProperty(window, 'devicePixelRatio', { value: next, configurable: true })
+    try {
+      frost.resize!(s, SIZE, ctx)
+      frost.frame(s, ctx, 0, 0)
+      expect(s.dpr).toBe(next)
+      expect(s.L.frost.width).toBe(Math.floor(SIZE.width * next))
+    } finally {
+      Object.defineProperty(window, 'devicePixelRatio', { value: was, configurable: true })
+    }
   })
 
   it('judges a rotation against the current night, not the first', () => {
